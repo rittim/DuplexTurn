@@ -1,0 +1,62 @@
+[
+ {
+  "model": "openturn-nano-int8",
+  "mode": "eou",
+  "threads": 1,
+  "win_s": 6.0,
+  "iters": 80,
+  "p50_ms": 33.86,
+  "p95_ms": 34.02,
+  "p99_ms": 34.04
+ },
+ {
+  "model": "openturn-nano-int8",
+  "mode": "duplex",
+  "threads": 1,
+  "win_s": 6.0,
+  "iters": 80,
+  "p50_ms": 38.01,
+  "p95_ms": 38.22,
+  "p99_ms": 38.28
+ },
+ {
+  "model": "openturn-nano-int8",
+  "mode": "eou",
+  "threads": 4,
+  "win_s": 6.0,
+  "iters": 80,
+  "p50_ms": 10.29,
+  "p95_ms": 10.37,
+  "p99_ms": 10.7
+ },
+ {
+  "model": "openturn-nano-int8",
+  "mode": "duplex",
+  "threads": 4,
+  "win_s": 6.0,
+  "iters": 80,
+  "p50_ms": 12.77,
+  "p95_ms": 12.89,
+  "p99_ms": 13.05
+ },
+ {
+  "model": "openturn-nano-int8",
+  "mode": "eou",
+  "threads": 8,
+  "win_s": 6.0,
+  "iters": 80,
+  "p50_ms": 6.48,
+  "p95_ms": 7.14,
+  "p99_ms": 7.34
+ },
+ {
+  "model": "openturn-nano-int8",
+  "mode": "duplex",
+  "threads": 8,
+  "win_s": 6.0,
+  "iters": 80,
+  "p50_ms": 8.69,
+  "p95_ms": 9.49,
+  "p99_ms": 9.91
+ }
+]

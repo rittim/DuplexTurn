@@ -1,0 +1,29 @@
+[
+ {
+  "model": "smart-turn-v3.2-cpu-int8",
+  "threads": 1,
+  "win_s": 8.0,
+  "iters": 80,
+  "p50_ms": 19.53,
+  "p95_ms": 19.66,
+  "p99_ms": 19.7
+ },
+ {
+  "model": "smart-turn-v3.2-cpu-int8",
+  "threads": 4,
+  "win_s": 8.0,
+  "iters": 80,
+  "p50_ms": 6.7,
+  "p95_ms": 6.85,
+  "p99_ms": 6.89
+ },
+ {
+  "model": "smart-turn-v3.2-cpu-int8",
+  "threads": 8,
+  "win_s": 8.0,
+  "iters": 80,
+  "p50_ms": 4.6,
+  "p95_ms": 5.09,
+  "p99_ms": 5.32
+ }
+]

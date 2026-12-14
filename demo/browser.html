@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>DuplexTurn-Nano — 100% In-Browser Live Mic Demo (ONNX Runtime Web)</title>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort.min.js"></script>
+<style>
+  :root { --bg:#0b0f17; --card:#131a26; --muted:#8b9bb4; --fg:#e6edf7; --green:#22c55e; --amber:#f59e0b; --red:#ef4444; --blue:#38bdf8; }
+  body { margin:0; font-family:ui-sans-serif,system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--fg); padding:24px; max-width:860px; margin-inline:auto; }
+  h1 { font-size:22px; margin:0 0 6px; }
+  .sub { color:var(--muted); font-size:14px; margin-bottom:18px; line-height:1.45; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin-bottom:16px; }
+  button { background:#2563eb; color:#fff; border:0; padding:10px 18px; border-radius:8px; font-weight:600; cursor:pointer; font-size:14px; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  button.stop { background:#dc2626; }
+  button.sec { background:#1e293b; color:var(--fg); }
+  input[type=text] { background:#0f172a; border:1px solid #263248; color:var(--fg); padding:8px 12px; border-radius:8px; flex:1; min-width:260px; font-size:13px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:16px; }
+  .card { background:var(--card); border:1px solid #1e293b; border-radius:12px; padding:16px; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 12px; }
+  .bar-row { display:flex; align-items:center; gap:10px; margin:8px 0; font-size:13px; }
+  .bar-lbl { width:145px; color:var(--muted); }
+  .bar-bg { flex:1; height:12px; background:#0b1220; border-radius:6px; overflow:hidden; }
+  .bar-fill { height:100%; width:0%; transition:width 60ms linear; border-radius:6px; }
+  .bar-val { width:48px; text-align:right; font-variant-numeric:tabular-nums; }
+  .pill { display:inline-block; padding:8px 18px; border-radius:999px; font-weight:700; font-size:15px; background:#1e293b; }
+  .pill.PREFILL { background:#0284c7; }
+  .pill.COMMIT { background:#16a34a; }
+  .pill.CANCEL_PREFILL { background:#d97706; }
+  .kpi { font-size:26px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .log { font-family:ui-monospace,monospace; font-size:12px; color:var(--muted); height:130px; overflow-y:auto; background:#090d14; padding:10px; border-radius:8px; margin-top:10px; white-space:pre-wrap; }
+  .badge { font-size:12px; padding:4px 10px; border-radius:6px; background:#1e293b; color:var(--blue); }
+</style>
+</head>
+<body>
+  <h1>DuplexTurn-Nano — 100% In-Browser Live Mic Demo</h1>
+  <div class="sub">
+    Runs <code>duplexturn_nano_eou_int8.onnx</code> (21.0 MB INT8, 14 languages, Apache-2.0) directly in your browser via <strong>ONNX Runtime Web (WASM)</strong> — zero server, zero PyTorch, audio never leaves your device.<br>
+    Serve the repository root locally with <code>python3 -m http.server 8000</code> and open <code>http://127.0.0.1:8000/demo/browser.html</code>.
+  </div>
+
+  <div class="row">
+    <input id="modelUrl" type="text" value="../weights/duplexturn-nano/onnx/duplexturn_nano_eou_int8.onnx" />
+    <button id="btnLoad">Load Model (21 MB)</button>
+    <button id="btnMic" disabled>Start Microphone</button>
+    <button id="btnReset" class="sec" disabled>Reset Turn</button>
+    <span id="statusBadge" class="badge">Not loaded</span>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Semantic End-of-Utterance (14 Languages)</h2>
+      <div class="bar-row"><span class="bar-lbl">COMPLETE</span><div class="bar-bg"><div id="bComp" class="bar-fill" style="background:var(--green)"></div></div><span id="vComp" class="bar-val">0%</span></div>
+      <div class="bar-row"><span class="bar-lbl">INCOMPLETE_HOLD</span><div class="bar-bg"><div id="bHold" class="bar-fill" style="background:var(--amber)"></div></div><span id="vHold" class="bar-val">0%</span></div>
+      <div class="bar-row"><span class="bar-lbl">FILLER_HESITATION</span><div class="bar-bg"><div id="bFill" class="bar-fill" style="background:#a855f7"></div></div><span id="vFill" class="bar-val">0%</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Rule-Based Two-Stage Trigger (PREFILL &rarr; COMMIT)</h2>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+        <span id="actionPill" class="pill">WAIT</span>
+        <div style="text-align:right">
+          <div style="font-size:11px;color:var(--muted)">INFERENCE (WASM)</div>
+          <div id="latMs" class="kpi">&mdash;</div>
+        </div>
+      </div>
+      <div id="eventLog" class="log">Click "Load Model" to fetch the 21 MB INT8 ONNX model into WASM...</div>
+    </div>
+  </div>
+
+<script>
+// ---- Exact Whisper 80-mel log-spectrogram (16 kHz, 6.0 s = 96,000 samples, 600 frames) ----
+const SR = 16000, WIN_S = 6.0, N_SAMPLES = 96000, N_FFT = 400, HOP = 160, N_MELS = 80, N_FRAMES = 600, N_BINS = 201;
+
+function buildWhisperMelFilters() {
+  const fMin = 0.0, fMax = SR / 2.0, fSp = 200.0 / 3.0, minLogHz = 1000.0;
+  const minLogMel = (minLogHz - fMin) / fSp, logStep = Math.log(6.4) / 27.0;
+  const hzToMel = hz => hz >= minLogHz ? minLogMel + Math.log(Math.max(hz, 1e-10) / minLogHz) / logStep : (hz - fMin) / fSp;
+  const melToHz = m => m >= minLogMel ? minLogHz * Math.exp(logStep * (m - minLogMel)) : fMin + fSp * m;
+  const mMin = hzToMel(fMin), mMax = hzToMel(fMax);
+  const freqs = new Float64Array(N_MELS + 2);
+  for (let i = 0; i < N_MELS + 2; i++) freqs[i] = melToHz(mMin + (mMax - mMin) * i / (N_MELS + 1));
+  const fftFreqs = new Float64Array(N_BINS);
+  for (let k = 0; k < N_BINS; k++) fftFreqs[k] = (fMax * k) / (N_BINS - 1);
+  // Sparse CSR-like storage per mel band for ultra-fast JS dot products
+  const bands = [];
+  for (let i = 0; i < N_MELS; i++) {
+    const f0 = freqs[i], f1 = freqs[i + 1], f2 = freqs[i + 2];
+    const d0 = f1 - f0, d1 = f2 - f1, enorm = 2.0 / (f2 - f0);
+    const idxs = [], wts = [];
+    for (let k = 0; k < N_BINS; k++) {
+      const f = fftFreqs[k];
+      const w = Math.max(0.0, Math.min((f - f0) / d0, (f2 - f) / d1)) * enorm;
+      if (w > 0) { idxs.push(k); wts.push(w); }
+    }
+    bands.push({ idxs: Int32Array.from(idxs), wts: Float32Array.from(wts) });
+  }
+  return bands;
+}
+
+const MEL_BANDS = buildWhisperMelFilters();
+const HANN = new Float32Array(N_FFT);
+for (let n = 0; n < N_FFT; n++) HANN[n] = 0.5 * (1.0 - Math.cos((2.0 * Math.PI * n) / N_FFT));
+
+// Precompute 400-pt Bluestein / direct cos-sin tables for exact 400-pt real DFT (201 bins x 400 = 80k floats)
+const COS_TBL = new Float32Array(N_BINS * N_FFT);
+const SIN_TBL = new Float32Array(N_BINS * N_FFT);
+for (let k = 0; k < N_BINS; k++) {
+  const ang = (-2.0 * Math.PI * k) / N_FFT;
+  const off = k * N_FFT;
+  for (let n = 0; n < N_FFT; n++) {
+    COS_TBL[off + n] = Math.cos(ang * n);
+    SIN_TBL[off + n] = Math.sin(ang * n);
+  }
+}
+
+function whisperLogMel(audio96k) {
+  const pad = N_FFT >> 1; // 200
+  const xp = new Float32Array(N_SAMPLES + 2 * pad);
+  xp.set(audio96k, pad);
+  for (let i = 0; i < pad; i++) {
+    xp[pad - 1 - i] = audio96k[i + 1];
+    xp[pad + N_SAMPLES + i] = audio96k[N_SAMPLES - 2 - i];
+  }
+  const melOut = new Float32Array(N_MELS * N_FRAMES);
+  const frame = new Float32Array(N_FFT);
+  const mag2 = new Float32Array(N_BINS);
+  let maxLog = -1e9;
+  for (let t = 0; t < N_FRAMES; t++) {
+    const base = t * HOP;
+    for (let n = 0; n < N_FFT; n++) frame[n] = xp[base + n] * HANN[n];
+    for (let k = 0; k < N_BINS; k++) {
+      let re = 0.0, im = 0.0;
+      const off = k * N_FFT;
+      for (let n = 0; n < N_FFT; n++) {
+        const v = frame[n];
+        re += v * COS_TBL[off + n];
+        im += v * SIN_TBL[off + n];
+      }
+      mag2[k] = re * re + im * im;
+    }
+    for (let m = 0; m < N_MELS; m++) {
+      const { idxs, wts } = MEL_BANDS[m];
+      let sum = 0.0;
+      for (let j = 0; j < idxs.length; j++) sum += mag2[idxs[j]] * wts[j];
+      const lg = Math.log10(sum > 1e-10 ? sum : 1e-10);
+      if (lg > maxLog) maxLog = lg;
+      melOut[m * N_FRAMES + t] = lg;
+    }
+  }
+  const floorVal = maxLog - 8.0;
+  for (let i = 0; i < melOut.length; i++) {
+    const v = melOut[i] < floorVal ? floorVal : melOut[i];
+    melOut[i] = (v + 4.0) * 0.25;
+  }
+  return melOut;
+}
+
+function softmax3(logits) {
+  const m = Math.max(logits[0], logits[1], logits[2]);
+  const e0 = Math.exp(logits[0] - m), e1 = Math.exp(logits[1] - m), e2 = Math.exp(logits[2] - m);
+  const s = e0 + e1 + e2;
+  return [e0 / s, e1 / s, e2 / s];
+}
+
+// ---- UI & Live Audio Loop ----
+let sess = null, audioCtx = null, stream = null, proc = null, busy = false;
+let ring = new Float32Array(N_SAMPLES), hasSpeech = false, prefillFired = false, committed = false;
+const $ = id => document.getElementById(id);
+const setBar = (b, v, p) => { $(b).style.width = (p * 100).toFixed(1) + '%'; $(v).textContent = Math.round(p * 100) + '%'; };
+const logEv = msg => { const el = $('eventLog'); el.textContent = new Date().toLocaleTimeString() + ' ' + msg + '\n' + el.textContent; };
+
+function resetTurn() {
+  ring.fill(0); hasSpeech = false; prefillFired = false; committed = false;
+  $('actionPill').textContent = 'WAIT'; $('actionPill').className = 'pill';
+  logEv('Turn reset');
+}
+
+$('btnReset').onclick = resetTurn;
+
+$('btnLoad').onclick = async () => {
+  const url = $('modelUrl').value.trim();
+  $('btnLoad').disabled = true;
+  $('statusBadge').textContent = 'Loading WASM...';
+  logEv('Fetching ' + url);
+  try {
+    ort.env.wasm.numThreads = Math.min(4, navigator.hardwareConcurrency || 2);
+    const t0 = performance.now();
+    sess = await ort.InferenceSession.create(url, { executionProviders: ['wasm'] });
+    $('statusBadge').textContent = 'Ready (' + Math.round(performance.now() - t0) + ' ms load)';
+    $('btnMic').disabled = false;
+    $('btnReset').disabled = false;
+    logEv('Model loaded into WASM! Click "Start Microphone" to speak.');
+  } catch (e) {
+    $('statusBadge').textContent = 'Load failed';
+    $('btnLoad').disabled = false;
+    logEv('ERROR: ' + e.message);
+  }
+};
+
+async function runTick() {
+  if (!sess || busy) return;
+  busy = true;
+  try {
+    const t0 = performance.now();
+    const mel = whisperLogMel(ring);
+    const out = await sess.run({ mel: new ort.Tensor('float32', mel, [1, N_MELS, N_FRAMES]) });
+    const dt = performance.now() - t0;
+    const [pComp, pHold, pFill] = softmax3(out.eou_logits.data);
+    $('latMs').textContent = Math.round(dt) + ' ms';
+    setBar('bComp', 'vComp', pComp);
+    setBar('bHold', 'vHold', pHold);
+    setBar('bFill', 'vFill', pFill);
+
+    let action = 'WAIT';
+    if (hasSpeech) {
+      const effCommit = pFill >= 0.45 ? 0.95 : 0.88;
+      if (!committed && pComp >= effCommit) { committed = true; action = 'COMMIT'; logEv('COMMIT (p=' + pComp.toFixed(2) + ')'); }
+      else if (!prefillFired && !committed && pComp >= 0.65) { prefillFired = true; action = 'PREFILL'; logEv('PREFILL (p=' + pComp.toFixed(2) + ')'); }
+      else if (prefillFired && !committed && pComp <= 0.35) { prefillFired = false; action = 'CANCEL_PREFILL'; logEv('CANCEL_PREFILL'); }
+    }
+    $('actionPill').textContent = action;
+    $('actionPill').className = 'pill ' + action;
+  } finally {
+    busy = false;
+  }
+}
+
+$('btnMic').onclick = async () => {
+  if (audioCtx) {
+    audioCtx.close(); stream.getTracks().forEach(t => t.stop()); audioCtx = null;
+    $('btnMic').textContent = 'Start Microphone'; $('btnMic').className = '';
+    return;
+  }
+  resetTurn();
+  stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, sampleRate: SR } });
+  audioCtx = new AudioContext({ sampleRate: SR });
+  const actualSr = audioCtx.sampleRate;
+  if (actualSr !== SR) logEv('Note: AudioContext running at ' + actualSr + ' Hz; resampling to 16 kHz.');
+  const src = audioCtx.createMediaStreamSource(stream);
+  proc = audioCtx.createScriptProcessor(2048, 1, 1);
+  let sinceTick = 0;
+  proc.onaudioprocess = ev => {
+    let ch = ev.inputBuffer.getChannelData(0);
+    if (actualSr !== SR) {
+      const ratio = actualSr / SR;
+      const nOut = Math.max(1, Math.round(ch.length / ratio));
+      const res = new Float32Array(nOut);
+      for (let i = 0; i < nOut; i++) {
+        const pos = i * ratio;
+        const i0 = Math.floor(pos), i1 = Math.min(ch.length - 1, i0 + 1), f = pos - i0;
+        res[i] = ch[i0] * (1 - f) + ch[i1] * f;
+      }
+      ch = res;
+    }
+    let sq = 0;
+    for (let i = 0; i < ch.length; i++) sq += ch[i] * ch[i];
+    if (Math.sqrt(sq / ch.length) >= 1e-3) hasSpeech = true;
+    ring.copyWithin(0, ch.length);
+    ring.set(ch, N_SAMPLES - ch.length);
+    sinceTick += ch.length;
+    if (sinceTick >= 1600) { // ~100 ms tick cadence
+      sinceTick = 0;
+      runTick();
+    }
+  };
+  src.connect(proc); proc.connect(audioCtx.destination);
+  $('btnMic').textContent = 'Stop Microphone'; $('btnMic').className = 'stop';
+};
+</script>
+</body>
+</html>

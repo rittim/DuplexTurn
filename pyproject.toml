@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "duplexturn"
+version = "1.0.0"
+description = "DuplexTurn: Apache-2.0 14-Language Audio Turn-Taking Family (Nano CPU ONNX, Small & Large GPU)"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "onnxruntime>=1.18",
+]
+
+[project.optional-dependencies]
+hub = ["huggingface-hub>=0.25"]
+gpu = [
+    "torch>=2.5",
+    "transformers>=5.22.1",
+    "safetensors>=0.4",
+    "scipy>=1.11",
+]
+pipecat = ["pipecat-ai>=1.18.0"]
+livekit = ["livekit-agents>=1.8.0"]
+demo = ["fastapi>=0.115", "uvicorn>=0.30", "websockets>=12"]
+
+[tool.setuptools.packages.find]
+include = ["duplexturn*"]

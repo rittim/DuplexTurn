@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>DuplexTurn — Live Turn-Taking Demo</title>
+<style>
+  :root { --bg:#0a0d12; --card:#121721; --border:#222b3a; --text:#e8edf5; --muted:#8b98ad;
+          --green:#22c55e; --amber:#f59e0b; --red:#ef4444; --blue:#38bdf8; --purple:#a78bfa; }
+  * { box-sizing:border-box; font-family:Inter,system-ui,-apple-system,sans-serif; }
+  body { margin:0; background:var(--bg); color:var(--text); padding:24px; max-width:1060px; margin-inline:auto; }
+  h1 { font-size:22px; margin:0 0 6px; letter-spacing:-0.02em; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:20px; }
+  .controls { display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin-bottom:20px; }
+  button { background:#1d4ed8; color:#fff; border:none; padding:10px 18px; border-radius:8px; font-weight:600; cursor:pointer; }
+  button.stop { background:#dc2626; }
+  button.sec { background:#1e293b; border:1px solid var(--border); }
+  input[type=text] { flex:1; min-width:260px; background:var(--card); border:1px solid var(--border); color:var(--text); padding:10px 12px; border-radius:8px; }
+  label.toggle { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--muted); background:var(--card); border:1px solid var(--border); padding:8px 12px; border-radius:8px; cursor:pointer; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(310px,1fr)); gap:16px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); margin:0 0 12px; display:flex; justify-content:space-between; }
+  .bar-row { display:flex; align-items:center; gap:10px; margin:8px 0; font-size:13px; }
+  .bar-lbl { width:135px; color:var(--muted); }
+  .bar-bg { flex:1; height:10px; background:#1c2330; border-radius:5px; overflow:hidden; }
+  .bar-fill { height:100%; width:0%; transition:width 60ms linear; border-radius:5px; }
+  .bar-val { width:44px; text-align:right; font-variant-numeric:tabular-nums; font-size:12px; }
+  .pill { display:inline-block; padding:6px 14px; border-radius:999px; font-weight:700; font-size:14px; letter-spacing:0.03em; background:#1e293b; }
+  .pill.COMMIT { background:rgba(34,197,94,.2); color:var(--green); border:1px solid var(--green); }
+  .pill.PREFILL { background:rgba(56,189,248,.2); color:var(--blue); border:1px solid var(--blue); }
+  .pill.HOLD_FILLER { background:rgba(245,158,11,.2); color:var(--amber); border:1px solid var(--amber); }
+  .pill.BARGE_IN { background:rgba(239,68,68,.2); color:var(--red); border:1px solid var(--red); }
+  .pill.BACKCHANNEL { background:rgba(167,139,250,.2); color:var(--purple); border:1px solid var(--purple); }
+  .vap-grid { display:grid; grid-template-columns:70px repeat(4,1fr); gap:6px; align-items:center; font-size:12px; }
+  .vap-cell { height:34px; border-radius:6px; display:flex; align-items:center; justify-content:center; font-weight:600; font-variant-numeric:tabular-nums; border:1px solid rgba(255,255,255,.06); }
+  .kpi { font-size:26px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .log { font-family:ui-monospace,SFMono-Regular,monospace; font-size:12px; color:var(--muted); max-height:110px; overflow:auto; margin-top:10px; }
+</style>
+</head>
+<body>
+  <h1>DuplexTurn — Three Learned Heads + Rule-Based Trigger</h1>
+  <div id="subTitle" class="sub">Apache-2.0 · 14 languages · 80 ms ticks · Live mic demo</div>
+
+  <div class="controls">
+    <button id="btnMic">Start Microphone</button>
+    <button id="btnReset" class="sec">Reset Turn</button>
+    <input id="ctxInput" type="text" value="How can I help you with your account today?" placeholder="Agent's last line (context)..." />
+    <label class="toggle"><input id="agentChk" type="checkbox" /> <span id="agentLbl">Agent Speaking (no agent audio is sent; barge-in runs on single-channel input)</span></label>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Head 1 · Semantic EoU (3-class) <span id="latBadge">— ms</span></h2>
+      <div class="bar-row"><span class="bar-lbl">COMPLETE</span><div class="bar-bg"><div id="bComp" class="bar-fill" style="background:var(--green)"></div></div><span id="vComp" class="bar-val">0%</span></div>
+      <div class="bar-row"><span class="bar-lbl">INCOMPLETE_HOLD</span><div class="bar-bg"><div id="bHold" class="bar-fill" style="background:var(--blue)"></div></div><span id="vHold" class="bar-val">0%</span></div>
+      <div class="bar-row"><span class="bar-lbl">FILLER_HESITATION</span><div class="bar-bg"><div id="bFill" class="bar-fill" style="background:var(--amber)"></div></div><span id="vFill" class="bar-val">0%</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Head 2 · Barge-In vs Backchannel (3-class) <span id="h2Note" style="font-weight:400"></span></h2>
+      <div class="bar-row"><span class="bar-lbl">NO_USER</span><div class="bar-bg"><div id="bNo" class="bar-fill" style="background:#64748b"></div></div><span id="vNo" class="bar-val">0%</span></div>
+      <div class="bar-row"><span class="bar-lbl">BACKCHANNEL</span><div class="bar-bg"><div id="bBc" class="bar-fill" style="background:var(--purple)"></div></div><span id="vBc" class="bar-val">0%</span></div>
+      <div class="bar-row"><span class="bar-lbl">TRUE_INTERRUPT</span><div class="bar-bg"><div id="bInt" class="bar-fill" style="background:var(--red)"></div></div><span id="vInt" class="bar-val">0%</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Head 3 · VAP 256-Class Future Activity (Next 2.0 s) <span id="h3Note" style="font-weight:400"></span></h2>
+      <div class="vap-grid">
+        <div></div><div style="text-align:center;color:var(--muted)">0–0.2s</div><div style="text-align:center;color:var(--muted)">0.2–0.6s</div><div style="text-align:center;color:var(--muted)">0.6–1.2s</div><div style="text-align:center;color:var(--muted)">1.2–2.0s</div>
+        <div style="color:var(--muted)">User</div><div id="u0" class="vap-cell">—</div><div id="u1" class="vap-cell">—</div><div id="u2" class="vap-cell">—</div><div id="u3" class="vap-cell">—</div>
+        <div style="color:var(--muted)">Agent</div><div id="a0" class="vap-cell">—</div><div id="a1" class="vap-cell">—</div><div id="a2" class="vap-cell">—</div><div id="a3" class="vap-cell">—</div>
+      </div>
+      <div class="bar-row" style="margin-top:12px"><span class="bar-lbl">VAP shift score</span><div class="bar-bg"><div id="bShift" class="bar-fill" style="background:var(--blue)"></div></div><span id="vShift" class="bar-val">0%</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Rule-Based Trigger (PREFILL → COMMIT)</h2>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+        <span id="actionPill" class="pill">WAIT</span>
+        <div style="text-align:right">
+          <div style="font-size:11px;color:var(--muted)">PREFILL→COMMIT GAP</div>
+          <div id="savedMs" class="kpi">0 ms</div>
+        </div>
+      </div>
+      <div id="eventLog" class="log">Waiting for microphone...</div>
+    </div>
+  </div>
+
+<script>
+let ws, audioCtx, proc, stream, prefillAt = null;
+const $ = id => document.getElementById(id);
+const setBar = (b, v, p) => { $(b).style.width = (p*100).toFixed(1)+'%'; $(v).textContent = Math.round(p*100)+'%'; };
+const setVap = (id, p, rgb) => { const el=$(id); el.style.background=`rgba(${rgb},${(0.1+0.8*p).toFixed(2)})`; el.textContent=Math.round(p*100)+'%'; };
+const logEv = msg => { const el=$('eventLog'); el.textContent = new Date().toLocaleTimeString()+' '+msg+'\n'+el.textContent; };
+
+function sendState(){ if(ws && ws.readyState===1) ws.send(JSON.stringify({type:'state', agent_context:$('ctxInput').value, agent_speaking:$('agentChk').checked})); }
+$('ctxInput').onchange = sendState;
+$('agentChk').onchange = sendState;
+$('btnReset').onclick = () => { prefillAt=null; $('savedMs').textContent='0 ms'; if(ws && ws.readyState===1) ws.send(JSON.stringify({type:'reset', agent_context:$('ctxInput').value, agent_speaking:$('agentChk').checked})); logEv('RESET'); };
+
+$('btnMic').onclick = async () => {
+  if (audioCtx) { audioCtx.close(); stream.getTracks().forEach(t=>t.stop()); ws.close(); audioCtx=null; $('btnMic').textContent='Start Microphone'; $('btnMic').className=''; return; }
+  ws = new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');
+  ws.onopen = () => { sendState(); logEv('Connected'); };
+  function applyModeInfo(info){
+    if(info.mode === 'nano'){
+      $('subTitle').textContent = 'DuplexTurn-Nano CPU INT8 ONNX · 14 languages · 80 ms ticks (full ' + info.win_s + ' s window) · audio-only';
+      $('ctxInput').disabled = true;
+      $('ctxInput').value = 'Ignored in Nano mode (audio-only)';
+      $('agentLbl').textContent = 'Agent Speaking (no agent audio sent; Nano returns NO_USER and never barges in without 2-ch audio)';
+      $('h2Note').textContent = '1-ch mode: NO_USER';
+      $('h3Note').textContent = 'requires 2-ch agent audio';
+    } else {
+      $('subTitle').textContent = 'DuplexTurn GPU · 14 languages · 80 ms ticks (full ' + info.win_s + ' s window) · Live mic demo';
+    }
+  }
+  fetch('/info').then(r=>r.json()).then(applyModeInfo).catch(()=>{});
+
+  ws.onmessage = e => {
+    const d = JSON.parse(e.data);
+    if(d.type === 'info'){ applyModeInfo(d); return; }
+    $('latBadge').textContent = d.latency_ms.toFixed(1)+' ms/tick';
+    setBar('bComp','vComp', d.p_complete);
+    setBar('bHold','vHold', d.p_incomplete_hold);
+    setBar('bFill','vFill', d.p_filler_hesitation);
+    setBar('bNo','vNo', d.p_no_user);
+    setBar('bBc','vBc', d.p_backchannel);
+    setBar('bInt','vInt', d.p_true_interrupt);
+    if(d.p_shift_200ms == null){
+      $('bShift').style.width = '0%'; $('vShift').textContent = '—';
+    } else {
+      setBar('bShift','vShift', d.p_shift_200ms);
+    }
+    for(let i=0;i<4;i++){
+      if(d.p_self_bins && d.p_self_bins.length === 4){
+        setVap('u'+i, d.p_self_bins[i], '56,189,248');
+        setVap('a'+i, d.p_other_bins[i], '34,197,94');
+      } else {
+        $('u'+i).style.background = 'transparent'; $('u'+i).textContent = '—';
+        $('a'+i).style.background = 'transparent'; $('a'+i).textContent = '—';
+      }
+    }
+    const pill = $('actionPill'); pill.textContent = d.action; pill.className = 'pill '+d.action;
+    if(d.action==='PREFILL'){ prefillAt = performance.now(); logEv('PREFILL fired'); }
+    if(d.action==='COMMIT'){ const gap = prefillAt ? Math.round(performance.now()-prefillAt) : 0; $('savedMs').textContent = gap+' ms'; logEv('COMMIT fired (PREFILL→COMMIT gap '+gap+' ms)'); prefillAt=null; }
+    if(d.action==='CANCEL_PREFILL'){ prefillAt=null; logEv('CANCEL_PREFILL'); }
+    if(d.action==='BARGE_IN'){ logEv('BARGE_IN'); }
+  };
+  stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1, sampleRate:16000}});
+  audioCtx = new AudioContext({sampleRate:16000});
+  const src = audioCtx.createMediaStreamSource(stream);
+  proc = audioCtx.createScriptProcessor(1024, 1, 1);
+  let acc = [];
+  proc.onaudioprocess = ev => {
+    const ch = ev.inputBuffer.getChannelData(0);
+    for(let i=0;i<ch.length;i++) acc.push(Math.max(-32768, Math.min(32767, ch[i]*32767)));
+    if(acc.length >= 1280 && ws && ws.readyState===1){
+      const buf = new Int16Array(acc.splice(0, 1280));
+      ws.send(buf.buffer);
+    }
+  };
+  src.connect(proc); proc.connect(audioCtx.destination);
+  $('btnMic').textContent='Stop Microphone'; $('btnMic').className='stop';
+};
+</script>
+</body>
+</html>

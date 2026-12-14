@@ -1,0 +1,12 @@
+[
+ {
+  "model": "openturn-v2-0.6b-mini",
+  "device": "cpu",
+  "compile": false,
+  "two_channel": false,
+  "n_iters": 15,
+  "p50_ms": 255.75,
+  "p95_ms": 258.71,
+  "p99_ms": 258.92
+ }
+]
