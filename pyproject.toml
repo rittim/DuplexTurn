@@ -8,11 +8,42 @@ version = "1.0.0"
 description = "DuplexTurn: Apache-2.0 14-Language Audio Turn-Taking Family (Nano CPU ONNX, Small & Large GPU)"
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.10"
+keywords = [
+    "turn-taking",
+    "end-of-turn",
+    "barge-in",
+    "voice-activity-projection",
+    "voice-agents",
+    "pipecat",
+    "livekit",
+    "onnx",
+    "speech",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "numpy>=1.24",
     "onnxruntime>=1.18",
 ]
+
+[project.urls]
+Homepage = "https://duplexturn.ai"
+Repository = "https://github.com/rittim/DuplexTurn"
+"Model Weights" = "https://huggingface.co/neilonix88/DuplexTurn"
+"iOS Companion App" = "https://github.com/rittim/DuplexTurn-iOS"
+"Model Card" = "https://duplexturn.ai/model-card/"
 
 [project.optional-dependencies]
 hub = ["huggingface-hub>=0.25"]

@@ -52,16 +52,16 @@ tags:
 `DuplexTurnNanoTurnAnalyzer` subclasses Pipecat's `BaseSmartTurn` (the same base class as `LocalSmartTurnAnalyzerV3`), live-tested against `pipecat-ai 1.18.0` with no PyTorch installed (`scripts/test_pipecat_nano_live.py`):
 
 ```bash
-pip install -e . "pipecat-ai>=1.18.0"
+pip install "duplexturn[hub]" "pipecat-ai>=1.18.0"
 ```
 ```python
 from duplexturn.plugins.pipecat_nano import DuplexTurnNanoTurnAnalyzer
 
-# Swap out LocalSmartTurnAnalyzerV3() in one line (local folder or HF repo ID):
+# Swap out LocalSmartTurnAnalyzerV3() in one line (HF repo ID or local ONNX folder):
 # Note: Pipecat checks once at VAD stop (~0.2 s silence) and waits up to stop_secs (3 s) on INCOMPLETE.
 # Default threshold=0.35 (dev-calibrated on MINDS-14 + HarperValley-EN) matches Smart Turn's
 # fast-answer rate with <half the mid-turn cut-offs; raise toward 0.50 for fewer cut-offs. 16 kHz+ recommended.
-turn_analyzer = DuplexTurnNanoTurnAnalyzer("weights/duplexturn-nano/onnx", cpu_count=4)
+turn_analyzer = DuplexTurnNanoTurnAnalyzer("neilonix88/DuplexTurn", cpu_count=4)
 ```
 
 ### 2. Instant Browser Mic Demo (Zero Server, ONNX Runtime Web WASM)
@@ -72,23 +72,23 @@ python3 -m http.server 8000
 # Open http://127.0.0.1:8000/demo/browser.html and click "Load Model" -> "Start Microphone"
 ```
 
-Or run the FastAPI WebSocket mic demo on CPU with zero PyTorch (`pip install -e ".[demo]"`):
+Or run the FastAPI WebSocket mic demo on CPU with zero PyTorch (`pip install "duplexturn[demo,hub]"`):
 ```bash
 python demo/server.py --nano --port 8765
 ```
 
 ### 3. Pure-CPU Python API (5 Lines, Zero PyTorch)
 ```bash
-pip install -e .                  # pure CPU: numpy + onnxruntime only
-# pip install -e ".[hub]"         # optional: auto-download from a Hugging Face repo ID
-# pip install -e ".[gpu]"         # optional: PyTorch + transformers for Large / Small
+pip install duplexturn            # pure CPU: numpy + onnxruntime only
+# pip install "duplexturn[hub]"   # optional: auto-download from Hugging Face ("neilonix88/DuplexTurn")
+# pip install "duplexturn[gpu]"   # optional: PyTorch + transformers for Large / Small
 ```
 ```python
 import numpy as np
 from duplexturn import load_nano_onnx, StreamingTurnDetector
 
-# Accepts a local ONNX directory, a single .onnx file, or a Hugging Face repo ID ("neilonix88/DuplexTurn")
-model = load_nano_onnx("weights/duplexturn-nano/onnx", quantized=True, num_threads=4)
+# Accepts a Hugging Face repo ID ("neilonix88/DuplexTurn"), a local ONNX directory, or a single .onnx file
+model = load_nano_onnx("neilonix88/DuplexTurn", quantized=True, num_threads=4)
 
 user_6s = np.zeros(96000, dtype=np.float32)    # 16 kHz mono float32
 agent_6s = np.zeros(96000, dtype=np.float32)   # optional speaker loopback for echo-proof barge-in
