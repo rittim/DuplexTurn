@@ -78,8 +78,8 @@ class TwoStageTrigger:
         filler_extend_thr: float = 0.45,
         interrupt_thr: float = 0.65,
         backchannel_thr: float = 0.50,
-        bargein_confirm_ticks: int = 1,
-        require_int_gt_bc: bool = False,
+        bargein_confirm_ticks: int = 3,
+        require_int_gt_bc: bool = True,
     ):
         self.prefill_thr = prefill_thr
         self.commit_thr = commit_thr

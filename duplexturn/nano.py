@@ -292,7 +292,7 @@ class DuplexTurnNanoONNX:
         ) = out[3:]
         state.pos_eou += V2_TICK_TOK
         state.pos_dup += V2_DUP_TOK
-        # b_lg is (1, 2, 3) and v_lg is (1, 2, 256) (two 40 ms frames per 80 ms tick): take latest frame.
+        # Exported v2.0 duplex graph outputs (1, 3) and (1, 256) for the latest 40 ms frame (also supports (1, 2, C)).
         b_vec = b_lg[0, -1] if b_lg.ndim == 3 else b_lg[0]
         v_vec = v_lg[0, -1] if v_lg.ndim == 3 else v_lg[0]
         state.last_out = {

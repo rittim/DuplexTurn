@@ -9,7 +9,7 @@ so switching an existing Pipecat pipeline from Smart Turn v3 to DuplexTurn-Nano 
     # Or auto-download from Hugging Face Hub:
     # turn_analyzer = DuplexTurnNanoTurnAnalyzer("<org>/<repo>", cpu_count=4)
 
-Requires ONLY `pipecat-ai`, `numpy`, and `onnxruntime` — zero PyTorch or `transformers`.
+Requires ONLY `pipecat-ai`, `numpy`, and `onnxruntime` (zero PyTorch or `transformers`).
 When `load_duplex=True` (default when the duplex ONNX graph is present), `predict_bargein(...)`
 also exposes DuplexTurn-Nano's 2-channel echo-proof barge-in + 256-class VAP on the same instance.
 """
@@ -35,10 +35,12 @@ class DuplexTurnNanoTurnAnalyzer(BaseSmartTurn):
 
     Notes:
       - Input audio at 16 kHz or higher is recommended (8 kHz telephony audio is out of domain).
-      - Pipecat calls `analyze_end_of_turn` once at VAD stop (~0.2 s silence) and waits up to
-        `stop_secs` (3 s) on INCOMPLETE. Default `threshold=0.35` is calibrated on dev data
-        (MINDS-14 + HarperValley-EN: 82.3% fast-answer vs Smart Turn 81.6%, 20.2% vs 55.5% hold
-        cut-offs) for Smart Turn-matched responsiveness; raise toward 0.50 for fewer cut-offs.
+      - Pipecat calls `analyze_end_of_turn` once at VAD stop (~0.2 s silence) with the full buffered
+        turn audio and waits up to `stop_secs` (3 s) on INCOMPLETE. On Nano v2.0, stateless
+        `_predict_endpoint` replays the clip in 80 ms ticks (up to ~100 ms on a full 6 s clip at 4t);
+        for 1.33 ms per-tick incremental streaming use `DuplexTurnPipecatProcessor` or
+        `StreamingTurnDetector`. Default `threshold=0.35` was calibrated on v1.0 dev data for Smart
+        Turn-matched responsiveness; raise toward 0.50 for fewer cut-offs.
     """
 
     def __init__(

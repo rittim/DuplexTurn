@@ -27,21 +27,37 @@ m = DuplexTurnNanoONNX(
     num_threads=thr,
 )
 rng = np.random.default_rng(0)
-u = rng.normal(0, 0.05, 96000).astype(np.float32)
-a = rng.normal(0, 0.05, 96000).astype(np.float32) if mode == "duplex" else None
-for _ in range(15):
-    m.predict(u, a)
-ts = []
-for _ in range(80):
-    t0 = time.perf_counter()
-    m.predict(u, a)
-    ts.append((time.perf_counter() - t0) * 1000.0)
+if m.is_streaming_v2:
+    chunk_u = rng.normal(0, 0.05, 1280).astype(np.float32)
+    chunk_a = rng.normal(0, 0.05, 1280).astype(np.float32) if mode == "duplex" else None
+    st = m.create_stream_state()
+    # Warm up past the 75-tick (6.0 s) KV cache fill so steady-state latency is measured.
+    for _ in range(85):
+        m.step_stream(st, chunk_u, chunk_a, use_duplex=(mode == "duplex"))
+    ts = []
+    for _ in range(200):
+        t0 = time.perf_counter()
+        m.step_stream(st, chunk_u, chunk_a, use_duplex=(mode == "duplex"))
+        ts.append((time.perf_counter() - t0) * 1000.0)
+    kind = "streaming_80ms_tick"
+else:
+    u = rng.normal(0, 0.05, 96000).astype(np.float32)
+    a = rng.normal(0, 0.05, 96000).astype(np.float32) if mode == "duplex" else None
+    for _ in range(15):
+        m.predict(u, a)
+    ts = []
+    for _ in range(80):
+        t0 = time.perf_counter()
+        m.predict(u, a)
+        ts.append((time.perf_counter() - t0) * 1000.0)
+    kind = "full_window_6s"
 print(json.dumps({
-    "model": "duplexturn-nano-int8",
+    "model": "duplexturn-nano-v2-int8" if m.is_streaming_v2 else "duplexturn-nano-v1-int8",
     "mode": mode,
+    "protocol": kind,
     "threads": thr,
     "win_s": 6.0,
-    "iters": 80,
+    "iters": len(ts),
     "p50_ms": round(float(np.median(ts)), 2),
     "p95_ms": round(float(np.percentile(ts, 95)), 2),
     "p99_ms": round(float(np.percentile(ts, 99)), 2),
