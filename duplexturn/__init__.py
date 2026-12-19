@@ -13,7 +13,7 @@ from .core import (
     TwoStageTrigger,
     decode_vap,
 )
-from .nano import DuplexTurnNanoONNX, load_nano_onnx, whisper_log_mel
+from .nano import DuplexTurnNanoONNX, NanoStreamState, causal_peak_mel_chunk, load_nano_onnx, whisper_log_mel
 from .streaming import StreamingTurnDetector
 
 __all__ = [
@@ -22,9 +22,11 @@ __all__ = [
     "FUTURE_BINS",
     "SR",
     "DuplexTurnNanoONNX",
+    "NanoStreamState",
     "StreamingTurnDetector",
     "TurnPrediction",
     "TwoStageTrigger",
+    "causal_peak_mel_chunk",
     "decode_vap",
     "load_nano_onnx",
     "whisper_log_mel",

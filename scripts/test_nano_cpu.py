@@ -1,4 +1,4 @@
-"""Standalone pure-CPU ONNX smoke test for DuplexTurn-Nano (runs with ZERO PyTorch import!)."""
+"""Standalone pure-CPU ONNX smoke test for DuplexTurn-Nano v2.0 (runs with ZERO PyTorch import!)."""
 from __future__ import annotations
 
 import argparse
@@ -15,7 +15,7 @@ sys.modules["transformers"] = None  # type: ignore
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from duplexturn.nano import load_nano_onnx
+from duplexturn import StreamingTurnDetector, TwoStageTrigger, load_nano_onnx
 
 
 def main():
@@ -26,27 +26,55 @@ def main():
 
     m = load_nano_onnx(args.model, quantized=True, num_threads=args.threads)
     rng = np.random.default_rng(0)
-    u = rng.normal(0, 0.05, 96000).astype(np.float32)
-    a = rng.normal(0, 0.05, 96000).astype(np.float32)
 
-    # Warmup
-    for _ in range(5):
-        out1 = m.predict(u, None)
-        out2 = m.predict(u, a)
-
-    t1, t2 = [], []
-    for _ in range(30):
-        s = time.perf_counter()
-        out1 = m.predict(u, None)
-        t1.append((time.perf_counter() - s) * 1000.0)
-        s = time.perf_counter()
-        out2 = m.predict(u, a)
-        t2.append((time.perf_counter() - s) * 1000.0)
+    if m.is_streaming_v2:
+        chunk_u = rng.normal(0, 0.05, 1280).astype(np.float32)
+        chunk_a = rng.normal(0, 0.05, 1280).astype(np.float32)
+        st1 = m.create_stream_state()
+        st2 = m.create_stream_state()
+        for _ in range(10):
+            out1 = m.step_stream(st1, chunk_u, None, use_duplex=False)
+            out2 = m.step_stream(st2, chunk_u, chunk_a, use_duplex=True)
+        t1, t2 = [], []
+        for _ in range(100):
+            s = time.perf_counter()
+            out1 = m.step_stream(st1, chunk_u, None, use_duplex=False)
+            t1.append((time.perf_counter() - s) * 1000.0)
+            s = time.perf_counter()
+            out2 = m.step_stream(st2, chunk_u, chunk_a, use_duplex=True)
+            t2.append((time.perf_counter() - s) * 1000.0)
+        # Also verify StreamingTurnDetector + stateless predict
+        det = StreamingTurnDetector(m, TwoStageTrigger(bargein_confirm_ticks=3, require_int_gt_bc=True))
+        det.push_audio(chunk_u)
+        pred = det.tick()
+        assert pred.action in ("WAIT", "PREFILL", "COMMIT", "CANCEL_PREFILL")
+        det.set_agent_speaking(True)
+        det.push_audio(chunk_u, chunk_a)
+        pred2 = det.tick()
+        assert pred2.p_true_interrupt >= 0.0
+        cold = m.predict(rng.normal(0, 0.05, 16000).astype(np.float32), None)
+        assert cold["eou"].shape == (3,)
+        mode = "v2.0 KV-cached 80ms tick"
+    else:
+        u = rng.normal(0, 0.05, 96000).astype(np.float32)
+        a = rng.normal(0, 0.05, 96000).astype(np.float32)
+        for _ in range(5):
+            out1 = m.predict(u, None)
+            out2 = m.predict(u, a)
+        t1, t2 = [], []
+        for _ in range(30):
+            s = time.perf_counter()
+            out1 = m.predict(u, None)
+            t1.append((time.perf_counter() - s) * 1000.0)
+            s = time.perf_counter()
+            out2 = m.predict(u, a)
+            t2.append((time.perf_counter() - s) * 1000.0)
+        mode = "v1.0 full-window"
 
     assert out1["eou"].shape == (3,) and abs(out1["eou"].sum() - 1.0) < 1e-4
     assert out2["bargein"].shape == (3,) and abs(out2["bargein"].sum() - 1.0) < 1e-4
     assert out2["vap"].shape == (256,) and abs(out2["vap"].sum() - 1.0) < 1e-4
-    print(f"PASS (zero torch/transformers!): 1-ch EoU end-to-end p50={np.median(t1):.2f} ms | 2-ch Duplex+VAP end-to-end p50={np.median(t2):.2f} ms")
+    print(f"PASS ({mode}, zero torch/transformers!): 1-ch EoU p50={np.median(t1):.2f} ms | 2-ch Duplex+VAP p50={np.median(t2):.2f} ms")
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>DuplexTurn-Nano — 100% In-Browser Live Mic Demo (ONNX Runtime Web)</title>
+<title>DuplexTurn-Nano: 100% In-Browser Live Mic Demo (ONNX Runtime Web)</title>
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort.min.js"></script>
 <style>
   :root { --bg:#0b0f17; --card:#131a26; --muted:#8b9bb4; --fg:#e6edf7; --green:#22c55e; --amber:#f59e0b; --red:#ef4444; --blue:#38bdf8; }
@@ -34,9 +34,9 @@
 </style>
 </head>
 <body>
-  <h1>DuplexTurn-Nano — 100% In-Browser Live Mic Demo</h1>
+  <h1>DuplexTurn-Nano: 100% In-Browser Live Mic Demo</h1>
   <div class="sub">
-    Runs <code>duplexturn_nano_eou_int8.onnx</code> (21.0 MB INT8, 14 languages, Apache-2.0) directly in your browser via <strong>ONNX Runtime Web (WASM)</strong> — zero server, zero PyTorch, audio never leaves your device.<br>
+    Runs <code>duplexturn_nano_eou_int8.onnx</code> (21.1 MB INT8, 14 languages, Apache-2.0) directly in your browser via <strong>ONNX Runtime Web (WASM)</strong> with zero server, zero PyTorch, and audio that never leaves your device.<br>
     Serve the repository root locally with <code>python3 -m http.server 8000</code> and open <code>http://127.0.0.1:8000/demo/browser.html</code>.
   </div>
 
@@ -157,6 +157,57 @@ function whisperLogMel(audio96k) {
   return melOut;
 }
 
+// ---- v2.0 Strictly Causal 80 ms Peak-Normalized Mel + KV-Cache State ----
+const V2_TICK = 1280, V2_LOOKBEHIND = N_FFT - HOP, V2_MEL_FRAMES = 8;
+let isV2 = false;
+let v2Pending = new Float32Array(0), v2Tail = new Float32Array(V2_LOOKBEHIND);
+let v2Fmax = new Float32Array(600).fill(-10.0), v2Up2 = new Float32Array(N_MELS * 2);
+let v2C1 = new Float32Array(512), v2ChunkRing = new Float32Array(74 * 512);
+let v2K = new Float32Array(4 * 8 * 300 * 64), v2V = new Float32Array(4 * 8 * 300 * 64), v2Pos = 0;
+
+function resetV2State() {
+  v2Pending = new Float32Array(0); v2Tail.fill(0); v2Fmax.fill(-10.0); v2Up2.fill(0);
+  v2C1.fill(0); v2ChunkRing.fill(0); v2K.fill(0); v2V.fill(0); v2Pos = 0;
+}
+
+function causalPeakMelChunk(audio1520, fmaxRing) {
+  const frame = new Float64Array(N_FFT), mag2 = new Float64Array(N_BINS);
+  const logSpec = new Float32Array(N_MELS * V2_MEL_FRAMES), fmaxNew = new Float32Array(V2_MEL_FRAMES);
+  for (let k = 0; k < V2_MEL_FRAMES; k++) {
+    const start = k * HOP;
+    for (let n = 0; n < N_FFT; n++) frame[n] = audio1520[start + n] * HANN[n];
+    for (let b = 0; b < N_BINS; b++) {
+      let re = 0.0, im = 0.0;
+      const off = b * N_FFT;
+      for (let n = 0; n < N_FFT; n++) { re += frame[n] * COS_TAB[off + n]; im += frame[n] * SIN_TAB[off + n]; }
+      mag2[b] = re * re + im * im;
+    }
+    let fm = -Infinity;
+    for (let m = 0; m < N_MELS; m++) {
+      const { idxs, wts } = MEL_BANDS[m];
+      let sum = 0.0;
+      for (let j = 0; j < idxs.length; j++) sum += mag2[idxs[j]] * wts[j];
+      const v = Math.log10(sum > 1e-10 ? sum : 1e-10);
+      logSpec[m * V2_MEL_FRAMES + k] = v;
+      if (v > fm) fm = v;
+    }
+    fmaxNew[k] = fm;
+  }
+  const fRing = new Float32Array(600 + V2_MEL_FRAMES);
+  fRing.set(fmaxRing, 0); fRing.set(fmaxNew, 600);
+  const mel = new Float32Array(N_MELS * V2_MEL_FRAMES);
+  for (let k = 0; k < V2_MEL_FRAMES; k++) {
+    let mx = -2.0;
+    for (let i = k + 1; i < k + 601; i++) if (fRing[i] > mx) mx = fRing[i];
+    const fl = mx - 8.0;
+    for (let m = 0; m < N_MELS; m++) {
+      const v = logSpec[m * V2_MEL_FRAMES + k];
+      mel[m * V2_MEL_FRAMES + k] = ((v < fl ? fl : v) + 4.0) * 0.25;
+    }
+  }
+  return { mel, fmax: fRing.slice(V2_MEL_FRAMES) };
+}
+
 function softmax3(logits) {
   const m = Math.max(logits[0], logits[1], logits[2]);
   const e0 = Math.exp(logits[0] - m), e1 = Math.exp(logits[1] - m), e2 = Math.exp(logits[2] - m);
@@ -172,7 +223,7 @@ const setBar = (b, v, p) => { $(b).style.width = (p * 100).toFixed(1) + '%'; $(v
 const logEv = msg => { const el = $('eventLog'); el.textContent = new Date().toLocaleTimeString() + ' ' + msg + '\n' + el.textContent; };
 
 function resetTurn() {
-  ring.fill(0); hasSpeech = false; prefillFired = false; committed = false;
+  ring.fill(0); resetV2State(); hasSpeech = false; prefillFired = false; committed = false;
   $('actionPill').textContent = 'WAIT'; $('actionPill').className = 'pill';
   logEv('Turn reset');
 }
@@ -188,7 +239,8 @@ $('btnLoad').onclick = async () => {
     ort.env.wasm.numThreads = Math.min(4, navigator.hardwareConcurrency || 2);
     const t0 = performance.now();
     sess = await ort.InferenceSession.create(url, { executionProviders: ['wasm'] });
-    $('statusBadge').textContent = 'Ready (' + Math.round(performance.now() - t0) + ' ms load)';
+    isV2 = !!(sess.inputNames && sess.inputNames.includes('mel_ctx'));
+    $('statusBadge').textContent = (isV2 ? 'Ready v2.0 KV (' : 'Ready v1.0 (') + Math.round(performance.now() - t0) + ' ms load)';
     $('btnMic').disabled = false;
     $('btnReset').disabled = false;
     logEv('Model loaded into WASM! Click "Start Microphone" to speak.');
@@ -204,10 +256,45 @@ async function runTick() {
   busy = true;
   try {
     const t0 = performance.now();
-    const mel = whisperLogMel(ring);
-    const out = await sess.run({ mel: new ort.Tensor('float32', mel, [1, N_MELS, N_FRAMES]) });
+    let eouData = null;
+    if (isV2) {
+      while (v2Pending.length >= V2_TICK) {
+        const u1280 = v2Pending.subarray(0, V2_TICK);
+        const seg = new Float32Array(V2_LOOKBEHIND + V2_TICK);
+        seg.set(v2Tail, 0); seg.set(u1280, V2_LOOKBEHIND);
+        v2Tail.set(u1280.subarray(V2_TICK - V2_LOOKBEHIND));
+        v2Pending = v2Pending.slice(V2_TICK);
+        const { mel: mu, fmax } = causalPeakMelChunk(seg, v2Fmax);
+        v2Fmax = fmax;
+        const mc = new Float32Array(N_MELS * 10);
+        for (let m = 0; m < N_MELS; m++) {
+          mc[m * 10] = v2Up2[m * 2]; mc[m * 10 + 1] = v2Up2[m * 2 + 1];
+          mc.set(mu.subarray(m * 8, m * 8 + 8), m * 10 + 2);
+          v2Up2[m * 2] = mu[m * 8 + 6]; v2Up2[m * 2 + 1] = mu[m * 8 + 7];
+        }
+        const out = await sess.run({
+          mel_ctx: new ort.Tensor('float32', mc, [1, N_MELS, 10]),
+          c1_hist: new ort.Tensor('float32', v2C1, [1, 512, 1]),
+          chunk_ring: new ort.Tensor('float32', v2ChunkRing, [1, 74, 512]),
+          k_cache: new ort.Tensor('float32', v2K, [4, 1, 8, 300, 64]),
+          v_cache: new ort.Tensor('float32', v2V, [4, 1, 8, 300, 64]),
+          pos: new ort.Tensor('int64', BigInt64Array.from([BigInt(v2Pos)]), [1]),
+        });
+        v2C1 = new Float32Array(out.new_c1_hist.data);
+        v2ChunkRing = new Float32Array(out.new_chunk_ring.data);
+        v2K = new Float32Array(out.new_k_cache.data);
+        v2V = new Float32Array(out.new_v_cache.data);
+        v2Pos += 4;
+        eouData = out.eou_logits.data;
+      }
+      if (!eouData) return;
+    } else {
+      const mel = whisperLogMel(ring);
+      const out = await sess.run({ mel: new ort.Tensor('float32', mel, [1, N_MELS, N_FRAMES]) });
+      eouData = out.eou_logits.data;
+    }
     const dt = performance.now() - t0;
-    const [pComp, pHold, pFill] = softmax3(out.eou_logits.data);
+    const [pComp, pHold, pFill] = softmax3(eouData);
     $('latMs').textContent = Math.round(dt) + ' ms';
     setBar('bComp', 'vComp', pComp);
     setBar('bHold', 'vHold', pHold);
@@ -259,8 +346,11 @@ $('btnMic').onclick = async () => {
     if (Math.sqrt(sq / ch.length) >= 1e-3) hasSpeech = true;
     ring.copyWithin(0, ch.length);
     ring.set(ch, N_SAMPLES - ch.length);
+    const nextPend = new Float32Array(v2Pending.length + ch.length);
+    nextPend.set(v2Pending, 0); nextPend.set(ch, v2Pending.length);
+    v2Pending = nextPend;
     sinceTick += ch.length;
-    if (sinceTick >= 1600) { // ~100 ms tick cadence
+    if (sinceTick >= (isV2 ? V2_TICK : 1600)) {
       sinceTick = 0;
       runTick();
     }
