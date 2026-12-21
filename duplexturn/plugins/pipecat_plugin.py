@@ -2,7 +2,7 @@
 
 Routes `InputAudioRawFrame` (user audio) and `OutputAudioRawFrame` / `TTSAudioRawFrame` (agent
 audio) separately, resamples non-16 kHz / multi-channel frames to 16 kHz mono, and slices both
-buffers in FIFO 80 ms (1,280-sample) ticks.
+buffers in native model ticks (40 ms / 640 samples on Nano v2.1; 80 ms / 1,280 samples on v2.0/GPU).
 
 State lifecycle:
 - `OutputAudioRawFrame` / `TTSAudioRawFrame`: appends agent audio to `_agent_buf` (FIFO) and sets
@@ -108,9 +108,9 @@ def _pcm16_to_16k_mono(pcm16_bytes: bytes, sample_rate: int = SR, num_channels: 
 
 
 class DuplexTurnPipecatProcessor(FrameProcessor):  # type: ignore
-    """Streaming Pipecat FrameProcessor running DuplexTurn every 80 ms (1,280 samples @ 16 kHz)."""
+    """Streaming Pipecat FrameProcessor running DuplexTurn at the model's native tick (40 ms Nano v2.1, 80 ms GPU/v2.0)."""
 
-    TICK_SAMPLES = int(0.08 * SR)  # 80 ms = 1,280 samples
+    TICK_SAMPLES = int(0.08 * SR)  # fallback default; overridden per instance from model.tick_samples
 
     def __init__(
         self,
@@ -119,6 +119,7 @@ class DuplexTurnPipecatProcessor(FrameProcessor):  # type: ignore
         compile_lm: bool = False,
         model: Any = None,
         nano: bool = False,
+        revision: str | None = None,
         on_prefill: Callable[[TurnPrediction], None] | None = None,
         on_commit: Callable[[TurnPrediction], None] | None = None,
         on_cancel_prefill: Callable[[TurnPrediction], None] | None = None,
@@ -134,12 +135,14 @@ class DuplexTurnPipecatProcessor(FrameProcessor):  # type: ignore
             mp = os.path.expanduser(model_path)
             if nano or mp.endswith(".onnx") or (os.path.isdir(mp) and any(f.endswith(".onnx") for f in os.listdir(mp))):
                 from ..nano import load_nano_onnx
-                self.model = load_nano_onnx(model_path)
+                self.model = load_nano_onnx(model_path, revision=revision)
             else:
                 from ..model import load_model
-                self.model = load_model(model_path, device=device, compile_lm=compile_lm)
+                self.model = load_model(model_path, device=device, compile_lm=compile_lm, revision=revision)
         else:
             raise ValueError("Provide either model_path or a loaded model instance")
+        self.TICK_SAMPLES = int(getattr(self.model, "tick_samples", int(0.08 * SR)))
+        trigger_kwargs.setdefault("tick_ms", float(getattr(self.model, "tick_ms", 80.0)))
         self.streamer = StreamingTurnDetector(self.model, trigger=TwoStageTrigger(**trigger_kwargs))
         self.on_prefill = on_prefill
         self.on_commit = on_commit

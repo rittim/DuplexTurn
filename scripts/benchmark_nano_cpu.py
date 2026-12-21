@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_OUT = ROOT / "scripts/latency_benchmark_nano_cpu.json"
 
 WORKER = """
 import json, os, sys, time
@@ -18,28 +17,30 @@ sys.modules["transformers"] = None
 root_dir, onnx_dir, thr, mode = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 sys.path.insert(0, root_dir)
 import numpy as np
-from duplexturn.nano import DuplexTurnNanoONNX
+from duplexturn.nano import load_nano_onnx
 
-m = DuplexTurnNanoONNX(
-    os.path.join(onnx_dir, "duplexturn_nano_eou_int8.onnx"),
-    os.path.join(onnx_dir, "duplexturn_nano_duplex_int8.onnx") if mode == "duplex" else None,
+m = load_nano_onnx(
+    onnx_dir,
+    quantized=True,
     win_s=6.0,
     num_threads=thr,
+    load_duplex=(mode == "duplex"),
 )
 rng = np.random.default_rng(0)
 if m.is_streaming_v2:
-    chunk_u = rng.normal(0, 0.05, 1280).astype(np.float32)
-    chunk_a = rng.normal(0, 0.05, 1280).astype(np.float32) if mode == "duplex" else None
+    ts_n = m.tick_samples
+    chunk_u = rng.normal(0, 0.05, ts_n).astype(np.float32)
+    chunk_a = rng.normal(0, 0.05, ts_n).astype(np.float32) if mode == "duplex" else None
     st = m.create_stream_state()
-    # Warm up past the 75-tick (6.0 s) KV cache fill so steady-state latency is measured.
-    for _ in range(85):
+    warmup_ticks = int(round(6.0 / (m.tick_ms / 1000.0))) + 10
+    for _ in range(warmup_ticks):
         m.step_stream(st, chunk_u, chunk_a, use_duplex=(mode == "duplex"))
     ts = []
-    for _ in range(200):
+    for _ in range(250):
         t0 = time.perf_counter()
         m.step_stream(st, chunk_u, chunk_a, use_duplex=(mode == "duplex"))
         ts.append((time.perf_counter() - t0) * 1000.0)
-    kind = "streaming_80ms_tick"
+    kind = f"streaming_{int(m.tick_ms)}ms_tick"
 else:
     u = rng.normal(0, 0.05, 96000).astype(np.float32)
     a = rng.normal(0, 0.05, 96000).astype(np.float32) if mode == "duplex" else None
@@ -52,7 +53,7 @@ else:
         ts.append((time.perf_counter() - t0) * 1000.0)
     kind = "full_window_6s"
 print(json.dumps({
-    "model": "duplexturn-nano-v2-int8" if m.is_streaming_v2 else "duplexturn-nano-v1-int8",
+    "model": f"duplexturn-nano-{m.stream_version}-int8",
     "mode": mode,
     "protocol": kind,
     "threads": thr,

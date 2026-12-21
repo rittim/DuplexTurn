@@ -1,62 +1,68 @@
 [
  {
-  "model": "openturn-nano-int8",
+  "model": "duplexturn-nano-v2.1-int8",
   "mode": "eou",
+  "protocol": "streaming_40ms_tick",
   "threads": 1,
   "win_s": 6.0,
-  "iters": 80,
-  "p50_ms": 33.86,
-  "p95_ms": 34.02,
-  "p99_ms": 34.04
+  "iters": 250,
+  "p50_ms": 3.36,
+  "p95_ms": 3.41,
+  "p99_ms": 3.45
  },
  {
-  "model": "openturn-nano-int8",
+  "model": "duplexturn-nano-v2.1-int8",
   "mode": "duplex",
+  "protocol": "streaming_40ms_tick",
   "threads": 1,
   "win_s": 6.0,
-  "iters": 80,
-  "p50_ms": 38.01,
-  "p95_ms": 38.22,
-  "p99_ms": 38.28
+  "iters": 250,
+  "p50_ms": 3.71,
+  "p95_ms": 3.74,
+  "p99_ms": 3.84
  },
  {
-  "model": "openturn-nano-int8",
+  "model": "duplexturn-nano-v2.1-int8",
   "mode": "eou",
+  "protocol": "streaming_40ms_tick",
   "threads": 4,
   "win_s": 6.0,
-  "iters": 80,
-  "p50_ms": 10.29,
-  "p95_ms": 10.37,
-  "p99_ms": 10.7
+  "iters": 250,
+  "p50_ms": 1.3,
+  "p95_ms": 1.36,
+  "p99_ms": 1.4
  },
  {
-  "model": "openturn-nano-int8",
+  "model": "duplexturn-nano-v2.1-int8",
   "mode": "duplex",
+  "protocol": "streaming_40ms_tick",
   "threads": 4,
   "win_s": 6.0,
-  "iters": 80,
-  "p50_ms": 12.77,
-  "p95_ms": 12.89,
-  "p99_ms": 13.05
+  "iters": 250,
+  "p50_ms": 1.57,
+  "p95_ms": 1.58,
+  "p99_ms": 1.6
  },
  {
-  "model": "openturn-nano-int8",
+  "model": "duplexturn-nano-v2.1-int8",
   "mode": "eou",
+  "protocol": "streaming_40ms_tick",
   "threads": 8,
   "win_s": 6.0,
-  "iters": 80,
-  "p50_ms": 6.48,
-  "p95_ms": 7.14,
-  "p99_ms": 7.34
+  "iters": 250,
+  "p50_ms": 1.02,
+  "p95_ms": 1.11,
+  "p99_ms": 1.19
  },
  {
-  "model": "openturn-nano-int8",
+  "model": "duplexturn-nano-v2.1-int8",
   "mode": "duplex",
+  "protocol": "streaming_40ms_tick",
   "threads": 8,
   "win_s": 6.0,
-  "iters": 80,
-  "p50_ms": 8.69,
-  "p95_ms": 9.49,
-  "p99_ms": 9.91
+  "iters": 250,
+  "p50_ms": 1.28,
+  "p95_ms": 1.36,
+  "p99_ms": 1.37
  }
 ]

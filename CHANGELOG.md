@@ -4,6 +4,27 @@ All notable changes to `duplexturn` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-20
+
+### Added
+- **DuplexTurn v2.1 across all three tiers (`Large v2.1`, `Small v2.1`, `Nano v2.1`):**
+  - **`DuplexTurn-Nano v2.1` (40 ms strictly causal KV-cached INT8/FP32 ONNX, `21.05 MB` EoU / `24.44 MB` Duplex INT8):** Moves native streaming step from 80 ms (`chunk_ring`) to 40 ms (`slot_ring`, 25 Hz), eliminating containing-tick future audio lookahead (`19.89% / 7.70%` strictly causal on 14-config `eot-bench v1.1`; `1.30 / 1.57 ms` isolated or `1.43 / 1.73 ms` dual-graph per 40 ms tick on 4 CPU threads). Re-trained Stage-2 Echo-JEPA with frame-aligned real human overlaps + 256-class VAP (`HarperValleyBank` + `otoSpeech`), reaching `6/400` (`8 s` crop) / `7/400` (raw full recordings) AEC echo FA at `0.75` (`396-397/400` DT) and `0/250` streaming backchannel false barge-ins (`84/101` INT caught) on session-disjoint `otoSpeech` shards `35..39`.
+  - **`DuplexTurn-Large v2.1` (`4.12 GB`) & `DuplexTurn-Small v2.1` (`1.60 GB`, `format="duplexturn-gpu-v2.1"`):** Preserves v1.0 Stage-1 EoU weights byte-identical (`Δ = 0.0`) and adds `EchoJEPADuplexAdapterLarge` (`9.91M` / `9.83M` params) + `model.predict_duplex()` with unpadded growing `min(t, 6 s)` windows in `StreamingTurnDetector` (`7.10 / 9.36 ms` duplex-only eager; `22.31 / 26.46 ms` both passes on RTX 5090). Cuts session-disjoint `otoSpeech` streaming backchannel false barge-ins 3.1-3.2x vs v1.0 (`7/250` Small, `13/250` Large) with `9/400` (`14/400` raw) Small and `16/400` (`16/400` raw) Large AEC echo FA at `0.75`.
+- **Start-of-reply warm-up gate (`bargein_warmup_ms=320.0`) & tick-exact streaming (`step_stream_ticks`):** `TwoStageTrigger` suppresses both `BACKCHANNEL` and `BARGE_IN` during the first 320 ms of an agent turn (`0/400` echo-onset `BACKCHANNEL` bursts across all three tiers), and `StreamingTurnDetector` steps `TwoStageTrigger` on every 40 ms tick when callers push larger chunks.
+- **Loader & plugin updates:** `load_model(..., tier="large"|"small", revision=...)` resolves versioned `weights/duplexturn-{tier}-v2.1/model.safetensors` first; `load_nano_onnx(..., quantized=False)` refuses silent fallback to older unversioned FP32 files when v2.1 INT8 is present; `DuplexTurnPipecatProcessor`, `DuplexTurnNanoTurnAnalyzer`, and `DuplexTurnLiveKitDetector` all pass `revision=`; `demo/browser.html` updated for v2.1 40 ms + v2.0 + v1.0; `pyproject.toml` pins `onnxruntime>=1.31.1,<1.33` (ORT `1.31.1` and `1.32.0` verified bit-identical on identical mel inputs across 30,643 ticks).
+
+### Changed
+- **Default `interrupt_thr` raised from `0.65` to `0.75`** in `TwoStageTrigger`, `DuplexTurnLiveKitDetector`, `DuplexTurnPipecatProcessor`, and `engine.js` to match recommended production streaming settings.
+- **Warm-up gate applies to v2.0 and v1.0 graphs as well and re-arms on fired `BARGE_IN`:** A fired `BARGE_IN` resets the trigger and re-arms the 320 ms warm-up gate (so repeat `BARGE_IN` events without resetting are spaced by 480 ms on 80 ms graphs instead of 240 ms; set `bargein_warmup_ms=0.0` to restore legacy behavior).
+- **Fixed `DuplexTurnNanoTurnAnalyzer` (Pipecat):** Overrides `_clear()` so turn resets clear KV state, validates exact growing prefix `< 6.0 s` before resuming incrementally (preventing stale outputs on digital silence past 6 s), and replays cleanly once the 6 s window slides.
+
+### Known Trade-Offs (Disclosed)
+- **Nano v2.1 EoU & CPU budget:** Statistically tied with v2.0 causal and v1.0 on 14-config `eot-bench` (`19.89% / 7.70%`), resolved worse than v1.0 on 13L (`+0.82`), and ~2x v2.0's per-second CPU cost (`40 ms` vs `80 ms` ticks).
+- **HarperValleyBank VAP:** `0.18-0.26` nats worse than v1.0 on 1,740 independent HV-dev moments at 3.2 s (`2.43-2.44` vs `2.18-2.25`).
+- **80-room synthetic OOD reaction:** Slower (`1,360-1,440 ms`, `51-61/80` @ `0.65`; `1,640-2,000 ms`, `49-57/80` @ `0.75`) than v2.0 (`880-960 ms`, `67-69/80`).
+- **TurnBench dev INT recall & GPU streaming INT:** TurnBench 1-tick `INT` recall dropped to `49.0%` (`Large`) / `64.0%` (`Small`) from v1.0's `83.6%` / `78.1%`; on session-disjoint `otoSpeech`, Small ties (`78 vs 78`) and Large trails slightly (`81 vs 83`) on streaming interruptions caught; Large emits 5 `BACKCHANNEL` ticks on the site's pure-echo clip.
+- **Raw full-recording AEC (at `0.65` gate):** `13/400` Nano, `15/400` Small, `20/400` Large (`7 / 14 / 16` at default `0.75`).
+
 ## [2.0.1] - 2026-12-19
 
 ### Fixed (Post-Audit Corrections)

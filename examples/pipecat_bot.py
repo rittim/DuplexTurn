@@ -1,7 +1,7 @@
 """Minimal single-file Pipecat voice bot using DuplexTurn-Nano on CPU (zero PyTorch).
 
 Swaps Pipecat's default LocalSmartTurnAnalyzerV3 for DuplexTurnNanoTurnAnalyzer
-(21 MB Apache-2.0 INT8 ONNX, ~10 ms on 4 CPU threads, 14 languages).
+(21 MB Apache-2.0 INT8 ONNX, 1.30 ms per 40 ms streaming tick on 4 CPU threads, 14 languages).
 
 Install:
     pip install "duplexturn[hub]" "pipecat-ai[silero,deepgram,openai,cartesia,daily]>=1.18.0"
@@ -42,11 +42,13 @@ async def main() -> None:
     room_url = os.environ["DAILY_ROOM_URL"]
     token = os.environ.get("DAILY_TOKEN")
     model_id = os.environ.get("DUPLEXTURN_MODEL", "neilonix88/DuplexTurn")
+    revision = os.environ.get("DUPLEXTURN_REVISION", "bbbeb0155a2c80a75b7bb04d4cf3fde1d84166f8")
 
     # One-line drop-in replacement for LocalSmartTurnAnalyzerV3 (pure CPU ONNX, zero PyTorch).
-    # threshold=0.35 matches Smart Turn's fast-answer rate with <half the mid-turn cut-offs.
+    # threshold=0.35 was calibrated on v1.0 dev data; raise toward 0.50 for fewer mid-turn cut-offs.
     turn_analyzer = DuplexTurnNanoTurnAnalyzer(
         model_id,
+        revision=revision,
         cpu_count=4,
         threshold=0.35,
     )

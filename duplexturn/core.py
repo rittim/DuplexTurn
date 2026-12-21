@@ -68,7 +68,7 @@ class TurnPrediction:
 class TwoStageTrigger:
     """Rule-based two-stage action trigger: PREFILL at >= 0.65, COMMIT at >= 0.88 (0.95 while
     FILLER >= 0.45), CANCEL_PREFILL at <= 0.35, and duplex BACKCHANNEL / BARGE_IN gating while
-    agent_speaking=True."""
+    agent_speaking=True (with a default 320 ms start-of-stream warm-up gate and 3-tick + INT > BC confirmation)."""
 
     def __init__(
         self,
@@ -76,10 +76,13 @@ class TwoStageTrigger:
         commit_thr: float = 0.88,
         cancel_thr: float = 0.35,
         filler_extend_thr: float = 0.45,
-        interrupt_thr: float = 0.65,
+        interrupt_thr: float = 0.75,
         backchannel_thr: float = 0.50,
         bargein_confirm_ticks: int = 3,
+        bargein_confirm_ms: float | None = None,
+        bargein_warmup_ms: float = 320.0,
         require_int_gt_bc: bool = True,
+        tick_ms: float = 40.0,
     ):
         self.prefill_thr = prefill_thr
         self.commit_thr = commit_thr
@@ -88,15 +91,20 @@ class TwoStageTrigger:
         self.interrupt_thr = interrupt_thr
         self.backchannel_thr = backchannel_thr
         self.bargein_confirm_ticks = max(1, int(bargein_confirm_ticks))
+        self.bargein_confirm_ms = float(bargein_confirm_ms) if bargein_confirm_ms is not None else None
+        self.bargein_warmup_ms = max(0.0, float(bargein_warmup_ms))
         self.require_int_gt_bc = bool(require_int_gt_bc)
+        self.tick_ms = max(1.0, float(tick_ms))
         self.prefill_fired = False
         self.committed = False
         self._bargein_streak = 0
+        self._agent_elapsed_ms = 0.0
 
     def reset(self) -> None:
         self.prefill_fired = False
         self.committed = False
         self._bargein_streak = 0
+        self._agent_elapsed_ms = 0.0
 
     def step(
         self,
@@ -106,6 +114,8 @@ class TwoStageTrigger:
         agent_speaking: bool = False,
         has_user_speech: bool = True,
         latency_ms: float = 0.0,
+        tick_ms: float | None = None,
+        agent_elapsed_ms: float | None = None,
     ) -> TurnPrediction:
         p_comp, p_hold, p_fill = float(eou_probs[0]), float(eou_probs[1]), float(eou_probs[2])
         p_no, p_bc, p_int = float(bargein_probs[0]), float(bargein_probs[1]), float(bargein_probs[2])
@@ -117,25 +127,43 @@ class TwoStageTrigger:
             p_ovl = float(vd["p_overlap_200ms"])
 
         if agent_speaking:
-            is_int = p_int >= self.interrupt_thr and (not self.require_int_gt_bc or p_int > p_bc)
-            if is_int:
-                self._bargein_streak += 1
-                if self._bargein_streak >= self.bargein_confirm_ticks:
-                    action = "BARGE_IN"
-                    self.reset()
-                else:
-                    action = "WAIT"
+            eff_tick = float(tick_ms) if (tick_ms is not None and tick_ms > 0.0) else self.tick_ms
+            if agent_elapsed_ms is not None:
+                self._agent_elapsed_ms = float(agent_elapsed_ms)
             else:
+                self._agent_elapsed_ms += eff_tick
+
+            if self._agent_elapsed_ms + 1e-6 < self.bargein_warmup_ms:
+                # Start-of-stream warm-up gate: suppress echo-onset BACKCHANNEL and BARGE_IN bursts.
                 self._bargein_streak = 0
-                if p_bc >= self.backchannel_thr:
-                    action = "BACKCHANNEL"
+                action = "WAIT"
+            else:
+                need_ticks = (
+                    max(1, int(round(self.bargein_confirm_ms / eff_tick)))
+                    if self.bargein_confirm_ms is not None
+                    else self.bargein_confirm_ticks
+                )
+                is_int = p_int >= self.interrupt_thr and (not self.require_int_gt_bc or p_int > p_bc)
+                if is_int:
+                    self._bargein_streak += 1
+                    if self._bargein_streak >= need_ticks:
+                        action = "BARGE_IN"
+                        self.reset()
+                    else:
+                        action = "WAIT"
                 else:
-                    action = "WAIT"
+                    self._bargein_streak = 0
+                    if p_bc >= self.backchannel_thr:
+                        action = "BACKCHANNEL"
+                    else:
+                        action = "WAIT"
         elif not has_user_speech:
             self._bargein_streak = 0
+            self._agent_elapsed_ms = 0.0
             action = "WAIT"
         else:
             self._bargein_streak = 0
+            self._agent_elapsed_ms = 0.0
             eff_commit = max(self.commit_thr, 0.95) if p_fill >= self.filler_extend_thr else self.commit_thr
             if not self.committed and p_comp >= eff_commit:
                 self.committed = True

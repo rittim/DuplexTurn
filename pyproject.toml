@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "duplexturn"
-version = "2.0.1"
-description = "DuplexTurn v2.0: Apache-2.0 14-Language Audio Turn-Taking & Echo-Proof Barge-In (1.35 ms CPU Nano, Small & Large GPU)"
+version = "2.1.0"
+description = "DuplexTurn v2.1: Apache-2.0 14-Language Full-Duplex Turn-Taking & Action-Conditioned Echo-JEPA Barge-In (40 ms CPU Nano, Small & Large GPU)"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
@@ -35,7 +35,7 @@ classifiers = [
 ]
 dependencies = [
     "numpy>=1.24",
-    "onnxruntime>=1.18",
+    "onnxruntime>=1.31.1,<1.33",
 ]
 
 [project.urls]

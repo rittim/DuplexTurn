@@ -1,24 +1,21 @@
-"""DuplexTurn: Single-file Apache-2.0 14-language Turn-Taking Model (push5-onefile-v1 & push4-onefile-v1).
+"""DuplexTurn: Single-file Apache-2.0 14-language Turn-Taking Model (`duplexturn-gpu-v2.1`, `push5-onefile-v1`, `push4-onefile-v1`).
 
-Loads ONE self-contained `model.safetensors` (`DuplexTurn-Large` 1.7B or `DuplexTurn-Small` 0.6B, plus
-backwards-compatible `push4-onefile-v1`) with three learned output heads (262 logits) from a single
-forward pass over an 8 s audio window, plus a rule-based `TwoStageTrigger`:
-  1. Semantic EoU (3-class):       COMPLETE / INCOMPLETE_HOLD / FILLER_HESITATION
+Loads ONE self-contained `model.safetensors` (`DuplexTurn-Large` 1.7B or `DuplexTurn-Small` 0.6B):
+  1. Semantic EoU (3-class):        COMPLETE / INCOMPLETE_HOLD / FILLER_HESITATION (8 s / 4 kHz Stage-1 Qwen3-ASR)
   2. Barge-In / Backchannel (3-cl): NO_USER / BACKCHANNEL / TRUE_INTERRUPT
   3. VAP Future Activity (256-cl):  Joint 2^8 states over 4 bins (0-200, 200-600, 600-1200, 1200-2000ms) x 2 speakers
   4. TwoStageTrigger (rule-based):  PREFILL / COMMIT / CANCEL_PREFILL / BARGE_IN / BACKCHANNEL
 
-In `push5-onefile-v1` (DuplexTurn Large / Small), the Stage-1 Qwen3-ASR backbone and `eou_head` are trained
-exclusively for 3-class Semantic EoU and then frozen 100% while a lightweight 2-layer cross-attention
-`DuplexAdapter` (7.50M (Large) / 6.45M (Small) params, packed into the same single safetensors file) is trained for Barge-In,
-real hardware echo rejection, and 256-class VAP, guaranteeing zero EoU interference (max |Δp| == 0.0).
+In `duplexturn-gpu-v2.1` (DuplexTurn-Large v2.1 & DuplexTurn-Small v2.1), the Stage-1 Qwen3-ASR backbone
+and `eou_head` are byte-identical to v1.0 (max |Delta p_eou| == 0.0), while the Stage-2 duplex adapter uses
+a 480 ms causal Action-Conditioned Echo-JEPA adapter (`EchoJEPADuplexAdapterLarge`, ~9.9M params) fused with
+the frozen Qwen3-ASR `audio_tower` over unpadded full-band growing windows `min(t, 6 s)`.
 """
 from __future__ import annotations
 
 import json
+import math
 import os
-import re
-from dataclasses import dataclass
 
 import numpy as np
 import torch
@@ -41,15 +38,17 @@ from .core import (
     decode_vap,
     norm_line,
 )
+from .nano import WHISPER_HOP, WHISPER_N_FFT, _WHISPER_FB, _WHISPER_HANN
 
 MIN_CLIP = 1600
 QUESTION = "Has the speaker finished their turn?"
 TWO_CHANNELS = "Audio 1 is the speaker. Audio 2 is the other person."
 HEADS = {"eou": slice(0, 3), "bargein": slice(3, 6), "vap": slice(6, 262)}
 N_OUT = 262
+FORMAT_V21 = "duplexturn-gpu-v2.1"
 FORMAT_V2 = "push5-onefile-v1"
 FORMAT_V1 = "push4-onefile-v1"
-SUPPORTED_FORMATS = (FORMAT_V2, FORMAT_V1)
+SUPPORTED_FORMATS = (FORMAT_V21, FORMAT_V2, FORMAT_V1)
 _SOS: dict[int, np.ndarray] = {}
 
 
@@ -77,8 +76,169 @@ def chat_text(system: str, n_audio: list[int]) -> str:
     return f"<|im_start|>system\n{system}<|im_end|>\n<|im_start|>user\n{audio}<|im_end|>\n<|im_start|>assistant\n"
 
 
+def batch_causal_peak_mel_torch(
+    clips: list[np.ndarray], win_s: float = 6.0, device: str | torch.device = "cuda"
+) -> torch.Tensor:
+    """Bit-exact PyTorch 6.0 s sliding causal peak-normalized 100 Hz log-mel matching Echo-JEPA training."""
+    n_samples = int(round(win_s * SR))
+    n_frames = n_samples // WHISPER_HOP
+    pad_left = WHISPER_N_FFT - WHISPER_HOP
+    arr = np.zeros((len(clips), n_samples + pad_left), dtype=np.float32)
+    for i, c in enumerate(clips):
+        if c is None:
+            continue
+        x = np.asarray(c, dtype=np.float32).reshape(-1)
+        if len(x) >= n_samples:
+            arr[i, pad_left:] = x[-n_samples:]
+        elif len(x) > 0:
+            arr[i, pad_left + n_samples - len(x) :] = x
+    t = torch.from_numpy(arr).to(device)
+    frames = t.unfold(1, WHISPER_N_FFT, WHISPER_HOP)[:, :n_frames, :]
+    win = torch.from_numpy(_WHISPER_HANN).to(device)
+    spec = torch.fft.rfft(frames * win, dim=-1)
+    mag2 = spec.real ** 2 + spec.imag ** 2
+    fb = torch.from_numpy(_WHISPER_FB).to(device)
+    mel = torch.matmul(mag2, fb.T).transpose(1, 2)
+    log_spec = torch.clamp(mel, min=1e-10).log10()
+    fmax = log_spec.amax(dim=1, keepdim=True)
+    mx = F.max_pool1d(F.pad(fmax, (599, 0), value=-10.0), kernel_size=600, stride=1)
+    mx = torch.clamp(mx, min=-2.0)
+    return (torch.maximum(log_spec, mx - 8.0) + 4.0) * 0.25
+
+
+def _apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
+    x1, x2 = x[..., ::2], x[..., 1::2]
+    y1 = x1 * cos - x2 * sin
+    y2 = x1 * sin + x2 * cos
+    return torch.stack((y1, y2), dim=-1).flatten(-2)
+
+
+class CausalWhisperBlock(nn.Module):
+    """Pre-LN causal RoPE Transformer block used by `EchoJEPADuplexAdapterLarge`."""
+
+    def __init__(self, d: int = 384, heads: int = 6, ffn: int = 1536):
+        super().__init__()
+        self.heads = heads
+        self.hd = d // heads
+        self.self_attn_layer_norm = nn.LayerNorm(d)
+        self.q_proj = nn.Linear(d, d, bias=True)
+        self.k_proj = nn.Linear(d, d, bias=False)
+        self.v_proj = nn.Linear(d, d, bias=True)
+        self.out_proj = nn.Linear(d, d, bias=True)
+        self.final_layer_norm = nn.LayerNorm(d)
+        self.fc1 = nn.Linear(d, ffn, bias=True)
+        self.fc2 = nn.Linear(ffn, d, bias=True)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
+        attn_mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        B, T, D = x.shape
+        h = self.self_attn_layer_norm(x)
+        q = _apply_rope(self.q_proj(h).view(B, T, self.heads, self.hd).transpose(1, 2), cos, sin)
+        k = _apply_rope(self.k_proj(h).view(B, T, self.heads, self.hd).transpose(1, 2), cos, sin)
+        v = self.v_proj(h).view(B, T, self.heads, self.hd).transpose(1, 2)
+        attn = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, is_causal=(attn_mask is None))
+        x = x + self.out_proj(attn.transpose(1, 2).reshape(B, T, D))
+        h2 = self.final_layer_norm(x)
+        return x + self.fc2(F.gelu(self.fc1(h2)))
+
+
+class EchoJEPADuplexAdapterLarge(nn.Module):
+    """Stage-2 v2.1 480 ms Action-Conditioned Echo-JEPA duplex adapter fused with frozen Qwen3-ASR `audio_tower`."""
+
+    def __init__(self, d_audio_tower: int = 1024, d: int = 384, heads: int = 6, layers: int = 3, win_25hz: int = 80):
+        super().__init__()
+        self.d_audio_tower = d_audio_tower
+        self.d = d
+        self.heads = heads
+        self.hd = d // heads
+        self.layers = layers
+        self.win_25hz = win_25hz
+
+        self.agent_conv1 = nn.Conv1d(80, d, kernel_size=3, stride=2)
+        self.agent_conv2 = nn.Conv1d(d, d, kernel_size=3, stride=2)
+        self.mic_conv1 = nn.Conv1d(80, d, kernel_size=3, stride=2)
+        self.mic_conv2 = nn.Conv1d(d, d, kernel_size=3, stride=2)
+
+        self.echo_c1 = nn.Conv1d(d, d, kernel_size=5, dilation=1)
+        self.echo_c2 = nn.Conv1d(d, d, kernel_size=5, dilation=2)
+        self.echo_c3 = nn.Conv1d(d, d, kernel_size=1)
+
+        self.fuse = nn.Linear(4 * d, d)
+        self.blocks = nn.ModuleList([CausalWhisperBlock(d, heads, 4 * d) for _ in range(layers)])
+        self.norm = nn.LayerNorm(d)
+
+        self.causal_bargein_head = nn.Linear(d, 3)
+        self.causal_vap_head = nn.Linear(d, 256)
+
+        self.at_pool_attn = nn.Sequential(nn.Linear(d_audio_tower, 256), nn.Tanh(), nn.Linear(256, 1))
+        self.at_proj = nn.Sequential(nn.LayerNorm(d_audio_tower), nn.Linear(d_audio_tower, d), nn.GELU())
+        self.refine = nn.Sequential(
+            nn.LayerNorm(2 * d),
+            nn.Linear(2 * d, d),
+            nn.GELU(),
+            nn.Linear(d, d),
+        )
+        self.refine_gate = nn.Parameter(torch.tensor(0.2))
+        self.bargein_head = nn.Linear(d, 3)
+        self.vap_head = nn.Linear(d, 256)
+
+        inv_freq = 1.0 / (10000.0 ** (torch.arange(0, self.hd, 2, dtype=torch.float32) / self.hd))
+        self.register_buffer("inv_freq", inv_freq, persistent=False)
+
+    def forward_causal_seq(self, u_mel: torch.Tensor, a_mel: torch.Tensor):
+        a1 = F.gelu(self.agent_conv1(F.pad(a_mel, (1, 0))))
+        a_t = F.gelu(self.agent_conv2(F.pad(a1, (1, 0))))
+        u1 = F.gelu(self.mic_conv1(F.pad(u_mel, (1, 0))))
+        u_t = F.gelu(self.mic_conv2(F.pad(u1, (1, 0))))
+
+        e1 = F.gelu(self.echo_c1(F.pad(a_t, (4, 0))))
+        e2 = F.gelu(self.echo_c2(F.pad(e1, (8, 0))))
+        z_hat = self.echo_c3(e2)
+        r_t = u_t - z_hat
+
+        u_seq = u_t.transpose(1, 2)
+        a_seq = a_t.transpose(1, 2)
+        r_seq = r_t.transpose(1, 2)
+        x = self.fuse(torch.cat([u_seq, a_seq, r_seq, r_seq.abs()], dim=-1))
+
+        T = x.shape[1]
+        pos = torch.arange(T, device=x.device, dtype=torch.float32)
+        ang = torch.outer(pos, self.inv_freq)[None, None, :, :]
+        cos, sin = ang.cos(), ang.sin()
+        mask = None
+        if T > self.win_25hz:
+            idx = torch.arange(T, device=x.device)
+            diff = idx[:, None] - idx[None, :]
+            allow = (diff >= 0) & (diff <= self.win_25hz)
+            mask = torch.zeros((1, 1, T, T), device=x.device, dtype=x.dtype)
+            mask.masked_fill_(~allow[None, None], float("-inf"))
+        for blk in self.blocks:
+            x = blk(x, cos, sin, attn_mask=mask)
+        h = self.norm(x)
+        return h, self.causal_bargein_head(h), self.causal_vap_head(h)
+
+    def pool_audio_tower(self, at_seq: torch.Tensor) -> torch.Tensor:
+        w = torch.softmax(self.at_pool_attn(at_seq), dim=1)
+        pooled = (w * at_seq).sum(dim=1)
+        return self.at_proj(pooled)
+
+    def forward_end(self, u_mel: torch.Tensor, a_mel: torch.Tensor, at_seq: torch.Tensor | None = None):
+        h, bi_seq, vap_seq = self.forward_causal_seq(u_mel, a_mel)
+        h_last = h[:, -1, :]
+        if at_seq is not None:
+            h_at = self.pool_audio_tower(at_seq)
+            h_fused = h_last + torch.tanh(self.refine_gate) * self.refine(torch.cat([h_last, h_at], dim=-1))
+            return self.bargein_head(h_fused), self.vap_head(h_fused)
+        return bi_seq[:, -1, :], vap_seq[:, -1, :]
+
+
 class DuplexAdapter(nn.Module):
-    """Lightweight 2-layer learned-query cross-attention adapter over frozen Qwen3-ASR hidden states."""
+    """Legacy Push-5 2-layer learned-query cross-attention adapter over frozen Qwen3-ASR hidden states."""
 
     def __init__(self, d_in: int, d_mid: int = 512, n_queries: int = 4, n_heads: int = 8, dropout: float = 0.1):
         super().__init__()
@@ -132,7 +292,7 @@ class DuplexAdapter(nn.Module):
 
 
 class DuplexTurnModel(nn.Module):
-    def __init__(self, cfg: dict, asr, processor, fmt: str = FORMAT_V2):
+    def __init__(self, cfg: dict, asr, processor, fmt: str = FORMAT_V21):
         super().__init__()
         self.cfg = cfg
         self.fmt = fmt
@@ -140,15 +300,28 @@ class DuplexTurnModel(nn.Module):
         self.processor = processor
         self.tok = processor.tokenizer
         self.tok.padding_side = "left"
+        self.win_s = WINDOW_S
+        self.duplex_win_s = 6.0
+        self.tick_ms = 80.0
+        self.prefer_unpadded_duplex = fmt == FORMAT_V21
+
         hidden = asr.model.language_model.config.hidden_size
-        if fmt == FORMAT_V2:
+        if fmt == FORMAT_V21:
+            d_at = int(asr.config.audio_config.d_model)
+            self.eou_head = nn.Linear(hidden, 3)
+            self.echo_jepa_adapter = EchoJEPADuplexAdapterLarge(d_audio_tower=d_at, d=384, heads=6, layers=3, win_25hz=80)
+            self.duplex_adapter = None
+            self.heads = None
+        elif fmt == FORMAT_V2:
             self.eou_head = nn.Linear(hidden, 3)
             self.duplex_adapter = DuplexAdapter(hidden, d_mid=512, n_queries=4, n_heads=8, dropout=0.1)
+            self.echo_jepa_adapter = None
             self.heads = None
         else:
             self.heads = nn.Linear(hidden, N_OUT)
             self.eou_head = None
             self.duplex_adapter = None
+            self.echo_jepa_adapter = None
         self._ntok: dict[int, int] = {}
 
     def _device(self) -> torch.device:
@@ -191,8 +364,66 @@ class DuplexTurnModel(nn.Module):
         }
 
     @torch.no_grad()
+    def _extract_audio_tower(self, wavs: list[np.ndarray]) -> torch.Tensor:
+        dev = self._device()
+        feat_dtype = torch.bfloat16 if dev.type == "cuda" else torch.float32
+        fe = self.processor.feature_extractor(
+            wavs, sampling_rate=SR, return_attention_mask=True, padding=True, truncation=False, return_tensors="pt"
+        )
+        x = fe["input_features"].to(dev, dtype=feat_dtype)
+        am = fe["attention_mask"].to(dev)
+        with torch.autocast(device_type=dev.type, dtype=torch.bfloat16, enabled=(dev.type == "cuda")):
+            h = self.asr.model.audio_tower(input_features=x, input_features_mask=am).last_hidden_state
+        return h.view(len(wavs), -1, h.shape[-1])
+
+    @torch.no_grad()
+    def forward_duplex_v21(self, selfs: list[np.ndarray], others: list[np.ndarray]) -> tuple[torch.Tensor, torch.Tensor]:
+        """Run full-band Echo-JEPA + frozen audio_tower duplex pass over equal-length (or cropped) windows."""
+        assert self.echo_jepa_adapter is not None, "Echo-JEPA adapter is only available on duplexturn-gpu-v2.1 models."
+        dev = self._device()
+        max_n = int(round(self.duplex_win_s * SR))
+        lens = [max(1280, min(len(u), len(a), max_n)) for u, a in zip(selfs, others)]
+        target_n = max(lens)
+        dur_s = target_n / float(SR)
+        ub = [np.pad(np.asarray(u, np.float32)[-target_n:], (max(0, target_n - len(u)), 0)) for u in selfs]
+        ab = [np.pad(np.asarray(a, np.float32)[-target_n:], (max(0, target_n - len(a)), 0)) for a in others]
+        um = batch_causal_peak_mel_torch(ub, win_s=dur_s, device=dev)
+        am = batch_causal_peak_mel_torch(ab, win_s=dur_s, device=dev)
+        at_seq = self._extract_audio_tower(ub)
+        with torch.autocast(device_type=dev.type, dtype=torch.bfloat16, enabled=(dev.type == "cuda")):
+            bi_lg, vap_lg = self.echo_jepa_adapter.forward_end(um, am, at_seq=at_seq)
+        return bi_lg.float(), vap_lg.float()
+
+    @torch.no_grad()
+    def predict_duplex(self, user_audio: np.ndarray, agent_audio: np.ndarray) -> dict[str, np.ndarray]:
+        """Fast duplex-only pass for `agent_speaking=True` (~8.9-9.4 ms Large / ~7.0-7.1 ms Small on RTX 5090)."""
+        if self.fmt == FORMAT_V21:
+            bi_lg, vap_lg = self.forward_duplex_v21([user_audio], [agent_audio])
+            return {
+                "eou": np.array([0.0, 1.0, 0.0], dtype=np.float32),
+                "bargein": F.softmax(bi_lg[0], dim=-1).cpu().numpy(),
+                "vap": F.softmax(vap_lg[0], dim=-1).cpu().numpy(),
+            }
+        return self.predict(user_audio, agent_audio, "")
+
+    @torch.no_grad()
     def forward_logits(self, selfs, others=None, contexts=None) -> torch.Tensor:
         dev = self._device()
+        if self.fmt == FORMAT_V21:
+            # Stage-1 EoU ALWAYS runs 1-channel 8 s / 4 kHz (byte-identical to v1.0!)
+            inp = {k: v.to(dev) for k, v in self.inputs(selfs, None, contexts).items()}
+            with torch.autocast(device_type=dev.type, dtype=torch.bfloat16, enabled=(dev.type == "cuda")):
+                h_last = self.asr.model(**inp).last_hidden_state[:, -1]
+                eou = self.eou_head(h_last.float())
+            if others is not None and any(o is not None for o in others):
+                oth_clean = [o if o is not None else np.zeros_like(u) for u, o in zip(selfs, others)]
+                barge, vap = self.forward_duplex_v21(selfs, oth_clean)
+            else:
+                bsz = len(selfs)
+                barge = torch.tensor([[10.0, -10.0, -10.0]], device=dev).expand(bsz, -1)
+                vap = torch.zeros((bsz, 256), device=dev)
+            return torch.cat([eou, barge, vap], dim=-1)
+
         inp = {k: v.to(dev) for k, v in self.inputs(selfs, others, contexts).items()}
         with torch.autocast(device_type=dev.type, dtype=torch.bfloat16, enabled=(dev.type == "cuda")):
             H = self.asr.model(**inp).last_hidden_state
@@ -204,35 +435,62 @@ class DuplexTurnModel(nn.Module):
             return self.heads(h_last.float())
 
     @torch.no_grad()
-    def predict(self, user_audio: np.ndarray, agent_audio: np.ndarray | None = None, agent_context: str = "") -> dict[str, np.ndarray]:
+    def predict(
+        self, user_audio: np.ndarray, agent_audio: np.ndarray | None = None, agent_context: str = ""
+    ) -> dict[str, np.ndarray | None]:
         lg = self.forward_logits([user_audio], [agent_audio], [agent_context])[0]
+        has_duplex = agent_audio is not None or self.fmt != FORMAT_V21
         return {
             "eou": F.softmax(lg[HEADS["eou"]].float(), dim=-1).cpu().numpy(),
-            "bargein": F.softmax(lg[HEADS["bargein"]].float(), dim=-1).cpu().numpy(),
-            "vap": F.softmax(lg[HEADS["vap"]].float(), dim=-1).cpu().numpy(),
+            "bargein": F.softmax(lg[HEADS["bargein"]].float(), dim=-1).cpu().numpy()
+            if has_duplex
+            else np.array([1.0, 0.0, 0.0], dtype=np.float32),
+            "vap": F.softmax(lg[HEADS["vap"]].float(), dim=-1).cpu().numpy() if has_duplex else None,
         }
 
 
-def _resolve_model_file(path_or_repo: str, filename: str, revision: str | None = None) -> str:
+def _resolve_model_file(
+    path_or_repo: str,
+    filename: str | None = None,
+    *,
+    tier: str = "large",
+    revision: str | None = None,
+) -> str:
     expanded = os.path.expanduser(path_or_repo)
+    candidates = (
+        [filename]
+        if filename is not None
+        else [
+            f"weights/duplexturn-{tier}-v2.1/model.safetensors",
+            f"weights/duplexturn-{tier}/model.safetensors",
+        ]
+    )
     if os.path.isfile(expanded):
         return expanded
     if os.path.isdir(expanded):
-        cand = os.path.join(expanded, filename)
-        if os.path.isfile(cand):
-            return cand
+        for rel in candidates:
+            cand = os.path.join(expanded, rel)
+            if os.path.isfile(cand):
+                return cand
         cand2 = os.path.join(expanded, "model.safetensors")
         if os.path.isfile(cand2):
             return cand2
-        raise FileNotFoundError(f"Could not find {filename!r} or 'model.safetensors' in {expanded}")
+        raise FileNotFoundError(f"Could not find {candidates!r} or 'model.safetensors' in {expanded}")
     if path_or_repo.count("/") == 1 and not path_or_repo.startswith((".", "/", "~")):
         try:
             from huggingface_hub import hf_hub_download
+            from huggingface_hub.errors import EntryNotFoundError, LocalEntryNotFoundError
         except ImportError as exc:
             raise ImportError(
                 "Passing a Hugging Face repo ID requires `huggingface_hub` (`pip install huggingface-hub`)."
             ) from exc
-        return hf_hub_download(repo_id=path_or_repo, filename=filename, revision=revision)
+        last_err: Exception | None = None
+        for rel in candidates:
+            try:
+                return hf_hub_download(repo_id=path_or_repo, filename=rel, revision=revision)
+            except (EntryNotFoundError, LocalEntryNotFoundError, FileNotFoundError) as exc:
+                last_err = exc
+        raise last_err or FileNotFoundError(f"Could not find {candidates!r} in {path_or_repo}")
     raise FileNotFoundError(f"Model file not found: {expanded}")
 
 
@@ -241,14 +499,15 @@ def load_model(
     device: str = "cuda",
     compile_lm: bool = False,
     *,
-    filename: str = "weights/duplexturn-large/model.safetensors",
+    tier: str = "large",
+    filename: str | None = None,
     revision: str | None = None,
 ) -> DuplexTurnModel:
     from safetensors import safe_open
     from safetensors.torch import load_file
     from transformers import AutoProcessor, Qwen3ASRConfig, Qwen3ASRForConditionalGeneration
 
-    path = _resolve_model_file(path, filename=filename, revision=revision)
+    path = _resolve_model_file(path, filename=filename, tier=tier, revision=revision)
     with safe_open(path, "pt") as f:
         meta = f.metadata()
     fmt = meta.get("format", "")
@@ -257,7 +516,10 @@ def load_model(
     conf = Qwen3ASRConfig.from_dict(json.loads(meta["asr_config"]))
     sd = load_file(path, device="cpu")
 
-    if fmt == FORMAT_V2:
+    if fmt == FORMAT_V21:
+        eou_sd = {k[len("push5_eou."):] : sd.pop(k) for k in list(sd) if k.startswith("push5_eou.")}
+        ad_sd = {k[len("echo_jepa_duplex."):] : sd.pop(k) for k in list(sd) if k.startswith("echo_jepa_duplex.")}
+    elif fmt == FORMAT_V2:
         eou_sd = {k[len("push5_eou."):] : sd.pop(k) for k in list(sd) if k.startswith("push5_eou.")}
         dup_sd = {k[len("push5_duplex."):] : sd.pop(k) for k in list(sd) if k.startswith("push5_duplex.")}
     else:
@@ -270,7 +532,10 @@ def load_model(
     asr.tie_weights()
     proc = AutoProcessor.from_pretrained(cfg["backbone"], revision=cfg["revision"])
     m = DuplexTurnModel(cfg, asr=asr, processor=proc, fmt=fmt)
-    if fmt == FORMAT_V2:
+    if fmt == FORMAT_V21:
+        m.eou_head.load_state_dict(eou_sd)
+        m.echo_jepa_adapter.load_state_dict(ad_sd, strict=True)
+    elif fmt == FORMAT_V2:
         m.eou_head.load_state_dict(eou_sd)
         if dup_sd:
             m.duplex_adapter.load_state_dict(dup_sd)

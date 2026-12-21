@@ -45,9 +45,10 @@ class DuplexTurnLiveKitDetector:
         unlikely_threshold: float = 0.50,
         prefill_thr: float = 0.65,
         commit_thr: float = 0.88,
-        interrupt_thr: float = 0.65,
+        interrupt_thr: float = 0.75,
         model: Any = None,
         nano: bool = False,
+        revision: str | None = None,
     ):
         if model is not None:
             self.model = model
@@ -55,17 +56,20 @@ class DuplexTurnLiveKitDetector:
             mp = os.path.expanduser(model_path)
             if nano or mp.endswith(".onnx") or (os.path.isdir(mp) and any(f.endswith(".onnx") for f in os.listdir(mp))):
                 from ..nano import load_nano_onnx
-                self.model = load_nano_onnx(model_path)
+                self.model = load_nano_onnx(model_path, revision=revision)
             else:
                 from ..model import load_model
-                self.model = load_model(model_path, device=device, compile_lm=compile_lm)
+                self.model = load_model(model_path, device=device, compile_lm=compile_lm, revision=revision)
         else:
             raise ValueError("Provide either model_path or a loaded model instance")
         self.unlikely_threshold_val = unlikely_threshold
         self.streamer = StreamingTurnDetector(
             self.model,
             trigger=TwoStageTrigger(
-                prefill_thr=prefill_thr, commit_thr=commit_thr, interrupt_thr=interrupt_thr
+                prefill_thr=prefill_thr,
+                commit_thr=commit_thr,
+                interrupt_thr=interrupt_thr,
+                tick_ms=float(getattr(self.model, "tick_ms", 80.0)),
             ),
         )
 
