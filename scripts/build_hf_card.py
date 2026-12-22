@@ -7,6 +7,7 @@ table, and its readers want to know what the files are. Never upload README.md i
     python scripts/build_hf_card.py --check    # fail if it's out of date
     python scripts/build_hf_card.py --upload   # write it, then publish it (needs `hf auth login`)
 """
+import re
 import sys
 from pathlib import Path
 
@@ -54,8 +55,20 @@ The code above downloads the right one for you. The other folders in `weights/` 
 """
 
 
+CODE_BADGE = """  <a href="https://github.com/rittim/DuplexTurn"><img src="https://img.shields.io/badge/code-github-F58142?labelColor=172246" alt="Code on GitHub"></a>
+"""
+
+
 def build() -> str:
     body = (ROOT / "README.md").read_text(encoding="utf-8")
+    # Hugging Face lists every arXiv paper a page links to under "Papers for DuplexTurn". The ones we mention are other
+    # people's, and one is only there to say it's unrelated, so here they're named without a link.
+    body = re.sub(r"\[([^\]]+)\]\(https://arxiv\.org/[^)]*\)", r"\1", body)
+    assert "arxiv" not in body.lower(), "an arXiv link is left, and Hugging Face would list it as a DuplexTurn paper"
+    # The weights are already here, and the page shows the languages itself. Point to the code instead.
+    body, weights = re.subn(r'  <a href="https://huggingface\.co/neilonix88/DuplexTurn"><img [^>]*></a>\n', CODE_BADGE, body)
+    body, languages = re.subn(r'  <img src="[^"]*badge/languages[^>]*>\n', "", body)
+    assert (weights, languages) == (1, 1), "the badges at the top of README.md have changed"
     marker = "## How it ignores the echo\n"
     assert body.count(marker) == 1, f"README.md needs exactly one {marker.strip()!r} heading"
     return SETTINGS + body.replace(marker, FILES + marker)

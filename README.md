@@ -10,7 +10,7 @@
 <h1 align="center">The strongest open turn-taking family we've tested</h1>
 
 <p align="center">
-  DuplexTurn can tell a pause from the end of a sentence,<br>so your voice agent waits its turn.
+  DuplexTurn can tell a pause from the end of a sentence, so your voice agent waits its turn.
 </p>
 
 <p align="center">

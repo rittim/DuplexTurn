@@ -34,7 +34,7 @@ tags:
 <h1 align="center">The strongest open turn-taking family we've tested</h1>
 
 <p align="center">
-  DuplexTurn can tell a pause from the end of a sentence,<br>so your voice agent waits its turn.
+  DuplexTurn can tell a pause from the end of a sentence, so your voice agent waits its turn.
 </p>
 
 <p align="center">
@@ -47,9 +47,8 @@ tags:
 
 <p align="center">
   <a href="https://pypi.org/project/duplexturn/"><img src="https://img.shields.io/pypi/v/duplexturn?label=pypi&labelColor=172246&color=3360FF" alt="PyPI version"></a>
-  <a href="https://huggingface.co/neilonix88/DuplexTurn"><img src="https://img.shields.io/badge/weights-hugging%20face-F58142?labelColor=172246" alt="Weights on Hugging Face"></a>
+  <a href="https://github.com/rittim/DuplexTurn"><img src="https://img.shields.io/badge/code-github-F58142?labelColor=172246" alt="Code on GitHub"></a>
   <a href="https://github.com/rittim/DuplexTurn/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-apache--2.0-2FA36B?labelColor=172246" alt="Apache-2.0 license"></a>
-  <img src="https://img.shields.io/badge/languages-14-EC6A9C?labelColor=172246" alt="14 languages">
 </p>
 
 You know the feeling. You stop to think, and the voice agent jumps in. You say "mm-hm", and it goes quiet. You try to interrupt, and it talks over you. On speakerphone, it even interrupts itself.
@@ -278,8 +277,8 @@ All four models learn in two stages.
 
 - Ultra's predictor is trained with `L1 + SIGReg`. It adds a second JEPA that predicts the conversation 200 ms and 480 ms ahead, 12 causal echo features, and a gate that turns the correction down when there's no echo.
 - At 16 kHz, Ultra never uses future audio. We changed what came next in a real call and its answers stayed exactly the same (`0.0` difference).
-- A [June 2026 survey of full-duplex dialogue systems](https://arxiv.org/abs/2606.19453) lists JEPA-style prediction across two audio streams as a direction for future work.
-- Echo-JEPA isn't related to [EchoJEPA](https://arxiv.org/abs/2602.02603), a model that reads heart ultrasounds.
+- A June 2026 survey of full-duplex dialogue systems lists JEPA-style prediction across two audio streams as a direction for future work.
+- Echo-JEPA isn't related to EchoJEPA, a model that reads heart ultrasounds.
 
 The [model card](https://duplexturn.ai/model-card/) has the full architecture, training data and every test.
 </details>
