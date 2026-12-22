@@ -119,6 +119,7 @@ class DuplexTurnPipecatProcessor(FrameProcessor):  # type: ignore
         compile_lm: bool = False,
         model: Any = None,
         nano: bool = False,
+        tier: str = "large",
         revision: str | None = None,
         on_prefill: Callable[[TurnPrediction], None] | None = None,
         on_commit: Callable[[TurnPrediction], None] | None = None,
@@ -136,13 +137,17 @@ class DuplexTurnPipecatProcessor(FrameProcessor):  # type: ignore
             if nano or mp.endswith(".onnx") or (os.path.isdir(mp) and any(f.endswith(".onnx") for f in os.listdir(mp))):
                 from ..nano import load_nano_onnx
                 self.model = load_nano_onnx(model_path, revision=revision)
+            elif str(tier).lower() == "ultra" or mp.endswith("adapter.safetensors"):
+                from ..ultra import load_ultra_model
+                self.model = load_ultra_model(model_path, device=device, revision=revision)
             else:
                 from ..model import load_model
-                self.model = load_model(model_path, device=device, compile_lm=compile_lm, revision=revision)
+                self.model = load_model(model_path, device=device, compile_lm=compile_lm, tier=tier, revision=revision)
         else:
             raise ValueError("Provide either model_path or a loaded model instance")
         self.TICK_SAMPLES = int(getattr(self.model, "tick_samples", int(0.08 * SR)))
         trigger_kwargs.setdefault("tick_ms", float(getattr(self.model, "tick_ms", 80.0)))
+        trigger_kwargs.setdefault("interrupt_thr", float(getattr(self.model, "default_interrupt_thr", 0.75)))
         self.streamer = StreamingTurnDetector(self.model, trigger=TwoStageTrigger(**trigger_kwargs))
         self.on_prefill = on_prefill
         self.on_commit = on_commit

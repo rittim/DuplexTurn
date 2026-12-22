@@ -1,9 +1,10 @@
-"""DuplexTurn Streaming Runtime: KV-cached streaming (Nano v2.1 / v2.0) + unpadded GPU windows + TwoStageTrigger.
+"""DuplexTurn Streaming Runtime: KV-cached streaming (Nano v2) + unpadded GPU windows + TwoStageTrigger.
 
-Pure-NumPy / zero-PyTorch runtime that works with all three DuplexTurn tiers:
-  - `DuplexTurn-Nano v2.1` (`DuplexTurnNanoONNX`, 40 ms O(1) KV-cached Hybrid streaming on CPU, ~1.30 ms EoU / ~1.57 ms Duplex isolated at 4t; ~1.43 / ~1.73 ms dual-graph)
+Pure-NumPy / zero-PyTorch runtime that works with all four DuplexTurn tiers:
+  - `DuplexTurn-Nano v2` (`DuplexTurnNanoONNX`, 40 ms O(1) KV-cached Hybrid streaming on CPU, ~1.30 ms EoU / ~1.57 ms Duplex isolated at 4t; ~1.43 / ~1.73 ms dual-graph)
   - `DuplexTurn-Nano v2.0` / `v1.0` (auto-detected)
-  - `DuplexTurn-Large v2.1` / `DuplexTurn-Small v2.1` (`DuplexTurnModel`, unpadded growing min(t, 6 s) Echo-JEPA duplex + 8 s EoU)
+  - `DuplexTurn-Large v2` / `DuplexTurn-Small v2` (`DuplexTurnModel`, 40 ms unpadded growing min(t, 6 s) Echo-JEPA duplex + 8 s EoU)
+  - `DuplexTurn-Ultra` (`DuplexTurnUltraModel`, 80 ms real-time streaming over 50 Hz EchoJEPA-Voxtral-4B)
 """
 from __future__ import annotations
 
@@ -40,7 +41,8 @@ class StreamingTurnDetector:
         self.model = model
         self._is_v2 = bool(getattr(model, "is_streaming_v2", False))
         default_tick_ms = float(getattr(model, "tick_ms", 80.0))
-        self.trigger = trigger or TwoStageTrigger(tick_ms=default_tick_ms)
+        default_int_thr = float(getattr(model, "default_interrupt_thr", 0.75))
+        self.trigger = trigger or TwoStageTrigger(interrupt_thr=default_int_thr, tick_ms=default_tick_ms)
         self.min_speech_rms = float(min_speech_rms)
         self.win_s = float(getattr(model, "win_s", WINDOW_S))
         self.win_samples = int(round(self.win_s * SR))

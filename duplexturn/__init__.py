@@ -2,7 +2,7 @@
 
 Pure-CPU imports (`DuplexTurnNanoONNX`, `load_nano_onnx`, `whisper_log_mel`, `StreamingTurnDetector`,
 `TwoStageTrigger`, `TurnPrediction`, `decode_vap`) never import PyTorch. GPU model symbols
-(`DuplexTurnModel`, `load_model`) are loaded lazily on first access.
+(`DuplexTurnModel`, `load_model`, `DuplexTurnUltraModel`, `load_ultra_model`) are loaded lazily on first access.
 """
 from .core import (
     BARGEIN_CLASSES,
@@ -30,8 +30,6 @@ __all__ = [
     "decode_vap",
     "load_nano_onnx",
     "whisper_log_mel",
-    "DuplexTurnModel",
-    "load_model",
 ]
 
 
@@ -45,4 +43,13 @@ def __getattr__(name: str):
                 "Install them with: pip install 'duplexturn[gpu]'"
             ) from exc
         return getattr(_model, name)
+    if name in ("DuplexTurnUltraModel", "load_ultra_model"):
+        try:
+            from . import ultra as _ultra
+        except ImportError as exc:
+            raise ImportError(
+                f"`duplexturn.{name}` requires Ultra GPU dependencies. "
+                "Install them with: pip install 'duplexturn[ultra]'"
+            ) from exc
+        return getattr(_ultra, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
