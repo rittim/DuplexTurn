@@ -1,67 +1,51 @@
----
-license: apache-2.0
-language:
-- ar
-- de
-- en
-- es
-- fr
-- hi
-- id
-- it
-- ja
-- ko
-- nl
-- pt
-- tr
-- zh
-pipeline_tag: audio-classification
-tags:
-- turn-taking
-- end-of-turn
-- voice-activity-projection
-- barge-in
-- acoustic-echo-cancellation
-- voice-agents
-- multilingual
-- voxtral
-- qwen3-asr
-- whisper
-- onnx
----
+<p align="center">
+  <a href="https://duplexturn.ai">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/rittim/DuplexTurn/main/assets/banner-dark.webp">
+      <img src="https://raw.githubusercontent.com/rittim/DuplexTurn/main/assets/banner-light.webp" width="820" alt="Two treehouses in one oak, a blue one and an orange one, joined by a string of tin cans. The blue character says: a table for, um. The orange one says: take your time.">
+    </picture>
+  </a>
+</p>
 
-# DuplexTurn v2: Full-Duplex Turn-Taking & Echo-Proof Barge-In (`Ultra` / `Large` / `Small` / `Nano`)
+<h1 align="center">The strongest open turn-taking family we've tested</h1>
 
-**Website & Live Browser Demo:** [duplexturn.ai](https://duplexturn.ai) | **Weights (Hugging Face):** [neilonix88/DuplexTurn](https://huggingface.co/neilonix88/DuplexTurn) | **Code (GitHub):** [rittim/DuplexTurn](https://github.com/rittim/DuplexTurn) | **iOS App:** [rittim/DuplexTurn-iOS](https://github.com/rittim/DuplexTurn-iOS)
+<p align="center">
+  DuplexTurn can tell a pause from the end of a sentence,<br>so your voice agent waits its turn.
+</p>
 
-> **Release status:** `DuplexTurn v2` (SDK `2.3.0`, all four Apache-2.0 tiers: **`Ultra`**, **`Large v2`**, **`Small v2`**, and audited **`Nano v2` `=v2.1`**) is live on Hugging Face (`neilonix88/DuplexTurn`). Pin `revision="6a27d9c27e9a06edd3d9828b8773257bd5d91732"` in production (`Nano` weights are unchanged from `v2.1` and live at the same commit).
+<p align="center">
+  <a href="https://duplexturn.ai"><b>Try it in your browser</b></a> &nbsp;·&nbsp;
+  <a href="#get-started">Get started</a> &nbsp;·&nbsp;
+  <a href="#pick-a-model">Pick a model</a> &nbsp;·&nbsp;
+  <a href="#how-it-ignores-the-echo">How it works</a> &nbsp;·&nbsp;
+  <a href="#how-it-compares">Benchmarks</a>
+</p>
 
-**DuplexTurn v2** is an Apache-2.0, 14-language, audio-native turn-taking and echo-proof barge-in model family built with 100% commercially permissive models and distillation teachers (zero `CC-BY-NC` or `NonCommercial` models/datasets such as `VoxTurn` or `TurnBench` in training, distillation, or checkpoint selection; see `THIRD_PARTY_NOTICES.md` for Open Yap 1K DUA and Smart Turn Google TTS §17 notices):
-- **`DuplexTurn-Ultra` (`EchoJEPA-Voxtral-4B`, `744.85 MB` adapter on Apache-2.0 `mistralai/Voxtral-Mini-4B-Realtime-2602`, GPU):** Unifies a 4-teacher-distilled 50 Hz `SemanticTimingBranch50Hz` with our strictly causal (`0.0` at native 16 kHz across 9-12 tests on real TurnBench conversation `105`; polyphase 48->16 kHz resampling introduces up to `2.06e-2` worst-seed / `4.90e-3` single-seed boundary bleed before the model; `<= 1.19e-7` channel-swap equivariance) 7.55M-param **`EchoJEPA50HzWorldModel`** (`CausalEchoPhysics50Hz` + 480 ms Action-Conditioned Echo-JEPA + Conversational Predictive JEPA + self-calibrating echo gate + 3-class barge-in head + 4-horizon 256-state VAP). On LiveKit's official `eot-bench v1.1` upstream ground-truth `silence_spans` grid (`with_msgs`, matching upstream commit `d9b5675`, applied post-lock; see `MODEL_CARD.md` for both upstream and legacy grids), **Ultra breaks under 600 ms across 14 languages** at **`597.4 ms` `l5`** (`14L_v11 c300 = 14.60% / 5.18%`, `14cfg_v10 = 14.06% / 4.92%`, `13 non-EN l5 = 584.7 ms`, `EN_v11 = 16.13% / 762.7 ms`, `en_v10 = 8.51%` `c300` / `559.8 ms` `l5`; audio-only `en_v10 = 8.37%`), statistically beating like-for-like **`ISSEN-EOT v1.2`** across all 5 headline metrics (`-47.4 [-71.1, -22.6] ms` 14L `l5`, `-1.29 [-1.83, -0.77]` 14L `c300`, `-140.8 [-234.1, -49.7] ms` EN `l5`, 2,000-draw cluster bootstrap; vs `ISSEN-EOT v1.2` author-published `615.1 ms` 14L / `588.5 ms` 13 non-EN, Ultra leads by `17.7 ms` and `3.8 ms`). On real speakerphone **`AEC-Challenge blind_test_set`** (800 raw recordings from `t=0`, 320 ms warmup, fixed default threshold `0.75`), **`StreamingTurnDetector(ultra)`** (real-time `80 ms` ticks, `6 s` rolling window, 3-tick = 240 ms) achieves **`8/400` (`2.00%`) FA, `400/400` (`100.0%`) DT, `0/400` onset BC, and `3/400` (`0.75%`) any-tick BC**, while single-pass `predict_stereo` (120 ms persistence) achieves **`0.9981` ROC-AUC** with **`9/400` (`2.25%`) FA and `400/400` (`100.0%`) DT** (13.4x fewer false barge-ins than `ISSEN-EOT v1.2`'s `121/400` at `0.75`), matches reproduced `ISSEN-EOT v1.2` on official 50 Hz **`TurnBench v2`** (`89.88%` EOT@200ms / `89.53%` INT@200ms / `93.88%` INT@500ms; `ISSEN-EOT v1.2` author-published: `90.50% / 89.91%`), and reaches **`1.4958` nats** on strictly 0-leak `HarperValleyBank` VAP (`11` unseen speakers incl. `hv_0`) and **`1/54` (`1.85%`)** BC FA (`36/46` = `78.3%` INT) on `otoSpeech` (`28` test speakers disjoint from DuplexTurn's own adapter training; note `Ultra`'s frozen `ISSEN-EOT v1.2` base weights were trained on `otoSpeech` upstream).
-- **`DuplexTurn-Large v2` (`2.14B`, `4.29 GB`, `duplexturn-gpu-v2.2`, GPU):** Fast full-band 16 kHz `Qwen3-ASR-1.7B` Stage 1 (`14L_v11 = 14.15% / 5.59% / 635.4 ms`, `14cfg_v10 = 13.69% / 5.34% / 614.2 ms`, `EN_v11 = 17.33% / 794.4 ms`; statistically beats `ISSEN-EOT v1.2` on 14L `c300` by `-1.87 [-2.73, -1.03]` pts and EN `l5` by `-138.0 [-238.8, -41.4] ms`) paired with our strictly 0-leak 25 Hz (`40 ms`) **`DuplexJEPAv2Unified`** Stage 2 (`5.65 ms` duplex / `16.15 ms` EoU on RTX 5090; **`9/400` FA, `396/400` DT, `0/400` onset BC** on 800 raw AEC at `0.90`; **`1.5905` nats** 0-leak HV VAP; **`0/54` (`0.0%`)** 0-leak `otoSpeech` BC FA, `28/46` INT).
-- **`DuplexTurn-Small v2` (`0.89B`, `1.78 GB`, `duplexturn-gpu-v2.2`, GPU):** Compact full-band 16 kHz `Qwen3-ASR-0.6B` Stage 1 (`14L_v11 = 15.01% / 5.90% / 643.0 ms`, `14cfg_v10 = 14.47% / 5.69% / 627.1 ms`, `ko = 12.04%`; statistically beats `ISSEN-EOT v1.2` on 14L `c300` by `-0.98 [-1.79, -0.17]` pts) paired with the same 0-leak Stage-2 module (`5.67 ms` duplex / `14.58 ms` EoU; `9/400` raw AEC FA, `396/400` DT, `0/400` onset BC; `1.5905` nats 0-leak HV VAP; `0/54` 0-leak BC FA).
-- **`DuplexTurn-Nano v2` (`23.9M`, `21.05 MB` EoU / `24.44 MB` Duplex INT8 ONNX, CPU & Browser WASM, zero PyTorch):** Retains audited `v2.1` 40 ms KV-cached Hybrid Whisper-base + Causal LeJEPA + 480 ms Echo-JEPA weights unchanged (`1.30 / 1.57 ms` isolated or `1.43 / 1.73 ms` dual-graph per 40 ms tick on 4 CPU threads; `19.89% / 7.70%` strictly causal on 14-config `eot-bench v1.1`, `23.49%` EN v1.1, `760 ms` 14L `l5`; `6/400` crop / `7/400` raw AEC FA; `0/250` session-disjoint BC FA with `84/101` INT caught).
+<p align="center">
+  <a href="https://pypi.org/project/duplexturn/"><img src="https://img.shields.io/pypi/v/duplexturn?label=pypi&labelColor=172246&color=3360FF" alt="PyPI version"></a>
+  <a href="https://huggingface.co/neilonix88/DuplexTurn"><img src="https://img.shields.io/badge/weights-hugging%20face-F58142?labelColor=172246" alt="Weights on Hugging Face"></a>
+  <a href="https://github.com/rittim/DuplexTurn/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-apache--2.0-2FA36B?labelColor=172246" alt="Apache-2.0 license"></a>
+  <img src="https://img.shields.io/badge/languages-14-EC6A9C?labelColor=172246" alt="14 languages">
+</p>
 
-| Model | License | Runtime (`B=1 p50`, incl. mel) | `eot-bench v1.1` 14L `l5` / `c300 / c600` (official grid, ↓) | `en_all_v11` `l5` / `c300` (`en_v10`, ↓) | Official TurnBench v2 (`EOT@200` / `INT@200` / `INT@500`, ↑) | Real Speakerphone `AEC` 800 Raw (`FA / DT`, 3-tick, 320 ms warmup) |
-|---|---|---|---|---|---|---|
-| **`DuplexTurn-Ultra`** *(4B, `745 MB` adapter)* | **Apache-2.0** | RTX 5090 `18.85-23.23 ms` mono / `56.37 ms` stereo (6 s, `80 ms` tick) | **`597.4 ms`** · **`14.60% / 5.18%`** *(14cfg `14.06% / 4.92%`)* | **`762.7 ms`** · **`16.13%`** *(v10 `8.51%`; audio `8.37%`)* | **`89.88%`** / **`89.53%`** / **`93.88%`** | **`8/400`** (`2.00%`) / **`400/400`** (`100%`) SDK 80 ms *(9/400 single-pass, AUC `0.9981`)* |
-| **`DuplexTurn-Large v2`** *(2.14B, `4.29 GB`)* | **Apache-2.0** | RTX 5090 **`5.65 ms`** duplex / `16.15 ms` EoU (6 s) | `635.4 ms` · **`14.15% / 5.59%`** *(14cfg `13.69% / 5.34%`)* | `794.4 ms` · `17.33%` *(v10 `10.92%`)* | `67.82%` / `74.87%` / `79.30%` *(25 Hz 0-leak S2)* | **`9/400`** (`2.25%`) / **`396/400`** (`99.0%`) @ `0.90` |
-| **`DuplexTurn-Small v2`** *(0.89B, `1.78 GB`)* | **Apache-2.0** | RTX 5090 **`5.67 ms`** duplex / `14.58 ms` EoU (6 s) | `643.0 ms` · `15.01% / 5.90%` *(14cfg `14.47% / 5.69%`)* | `842.8 ms` · `18.30%` *(v10 `10.78%`)* | `67.82%` / `74.87%` / `79.30%` *(25 Hz 0-leak S2)* | **`9/400`** (`2.25%`) / **`396/400`** (`99.0%`) @ `0.90` |
-| **`DuplexTurn-Nano v2`** *(21-24.4 MB INT8, `=v2.1`)* | **Apache-2.0** | **CPU 4t: `1.30 / 1.57 ms` isolated (`1.43 / 1.73 ms` dual) · WASM** | `760 ms` · `20.44% / 7.97%` *(14cfg `19.89% / 7.70%`)* | `23.49%` *(v10 `15.74%`)* | n/a | **`7/400`** (`1.75%`) / **`397/400`** (`99.25%`) @ `0.75` |
-| `ISSEN-EOT v1.2` *(4B, like-for-like repro)* | Apache-2.0 | RTX 5090 `18.9-23.4 ms` mono / `48.2 ms` stereo (6 s) | `653.2 ms` · `16.02% / 5.82%` *(14cfg `15.32% / 5.50%`)* | `918.2 ms` · `18.49%` *(v10 `8.79%`; audio `12.34%`)* | `89.88%` / `89.58%` / `93.97%` | `121/400` @ `0.75` · `48/400` (`379` DT) @ `0.90` *(AUC `0.9705`)* |
-| `p99lab/turn-1` *(2.3B)* | Apache-2.0 | GPU | `15.33% / 6.31%` *(14cfg `14.73% / 6.01%`)* | `19.05%` *(v10 `10.64%`)* | EoU only | EoU only |
-| `VoxTurn v1` *(~0.8B)* | CC-BY-NC-4.0 | GPU | `19.46% / 7.51%` *(14cfg `19.27% / 6.98%`)* | `21.13%` *(v10 `8.51%`)* | n/a | n/a |
-| `Pipecat Smart Turn v3.2` *(8M, 8.3 MB INT8)* | BSD-2-Clause | CPU `6.70 ms` (4t, 8 s window) | `36.77% / 13.34%` *(14cfg `35.93% / 12.82%`)* | `44.58%` *(v10 `32.77%`)* | n/a | EoU only |
-| `PatientDeskAI/kuroko` *(EN-only)* | Apache-2.0 | GPU | EN-only | EN-only | `~87.1%` *(lit.)* | Fails (`355/400` single-win FPR) |
+You know the feeling. You stop to think, and the voice agent jumps in. You say "mm-hm", and it goes quiet. You try to interrupt, and it talks over you. On speakerphone, it even interrupts itself.
 
-*Honest caveats up front:* `DuplexTurn-Ultra` beats like-for-like `ISSEN-EOT v1.2` across 13 of 14 languages on `l5` (`hi` is tied at `+3.7 ms`; vs `ISSEN-EOT v1.2` author-published `615.1 ms` 14L / `588.5 ms` 13 non-EN, Ultra leads by `17.7 ms` and `3.8 ms`), is slower than `ISSEN-EOT v1.2` on `en v1.0` `l5` (`559.8 ms` vs `499.8 ms`) while winning `en v1.0` `c300` (`8.51%` vs `8.79%`), adds `+8.2 ms` on 6 s stereo (`56.37 ms` vs `48.2 ms`) for its Echo-JEPA world model while matching mono speed (`18.85-23.23 ms`), and streams at `80 ms` ticks (`1,280` samples) so `56.1-56.4 ms` stereo stays real-time on RTX 5090. Switching `eot-bench` scoring to upstream ground-truth `silence_spans` labels (matching upstream commit `d9b5675`) happened post-lock; on the legacy locked-runner labels, Ultra still leads 14L `l5` (`619.5` vs `661.9 ms`) while trailing `ISSEN-EOT v1.2` on `en l5` (`1,071.9` vs `1,040.1 ms`). On `TurnBench v2` dev, `Ultra` matches reproduced `ISSEN-EOT v1.2` (`89.88%` EOT / `89.53%` INT vs `89.88%` / `89.58%`; `ISSEN-EOT v1.2` author-published is `90.50% / 89.91%`), whereas `Large`/`Small`'s 25 Hz 0-leak Stage-2 module (`67.82%` EOT / `74.87%` INT) is optimized for fast `5.65 ms` speakerphone barge-in + `1.5905`-nat VAP. `p99lab/turn-1` still leads Korean `c300` (`8.64%` vs `Ultra` `10.47%`, `Small v2` `12.04%`). On `smart-turn-v3.2-test`, `Ultra` (`0.9886`) beats `Smart Turn v3.2` (`0.9849`) on the 14 core languages, while `Smart Turn v3.2` (`8.3 MB`, 23 native languages) leads across its 9 extra languages (`0.9781` 23-lang mean) and `ISSEN-EOT v1.2` slightly edges `Ultra` (`0.9844` vs `0.9829` pooled; all four tiers trained on 23-language Smart Turn v3.1). `LiveKit v1.1` (proprietary license) reports lower closed-model `eot-bench` error (`13.4%` EN), and `LiveKit v1.1-mini` (LiveKit license) reports slightly faster 14L `l5` (`744 ms` vs `Nano` `760 ms`, while `Nano` leads EN `23.49%` vs `25.6%`). `Nano` keeps audited `v2.1` weights unchanged (a `Nano v3` candidate regressed `+0.43` to `+2.35` pts across the first 5 `eot-bench` languages and was held back). `AEC-Challenge` is same-corpus held-out (`38` blind clips reuse training far-end prompts and `23` reuse dev far-end prompts; real hardware AEC-in-the-loop devices are untested). See `MODEL_CARD.md` for full disclosures.
+DuplexTurn is a family of four open models built to fix that. It listens to **the person** and **the agent** at the same time, and tells your agent when to talk, when to wait and when to stop. It works on sound, not transcripts, and plugs into Pipecat, LiveKit or your own code.
 
----
+| When this happens | DuplexTurn says | So your agent |
+|---|---|---|
+| They pause to think | `WAIT` | stays quiet |
+| They sound like they're wrapping up | `PREFILL` | starts drafting a reply |
+| They carry on after all | `CANCEL_PREFILL` | drops the draft |
+| They're done | `COMMIT` | replies |
+| They say "mm-hm" while the agent talks | `BACKCHANNEL` | keeps talking |
+| They really cut in | `BARGE_IN` | stops |
 
-## Try DuplexTurn-Nano in 30 Seconds (Zero PyTorch)
+## Get started
 
-### 1. One-Line Pipecat Drop-In (CPU, Zero PyTorch)
-`DuplexTurnNanoTurnAnalyzer` subclasses Pipecat's `BaseSmartTurn` (the same base class as `LocalSmartTurnAnalyzerV3`), with incremental KV-cached `step_stream` state during the first 6.0 s of a turn and clean sliding-window replay past 6.0 s (tested on `pipecat-ai 1.19.0`, zero PyTorch):
+**Just curious?** [duplexturn.ai](https://duplexturn.ai) runs the smallest model right in your browser. Say something, pause halfway, and watch it wait. Your voice never leaves your device.
+
+**Using Pipecat?** It's a one-line swap. This runs on a CPU, with no PyTorch.
 
 ```bash
 pip install "duplexturn[hub]" "pipecat-ai>=1.18.0"
@@ -69,7 +53,7 @@ pip install "duplexturn[hub]" "pipecat-ai>=1.18.0"
 ```python
 from duplexturn.plugins.pipecat_nano import DuplexTurnNanoTurnAnalyzer
 
-# Swap out LocalSmartTurnAnalyzerV3() in one line (downloads audited Nano ONNX from Hugging Face):
+# use this in place of LocalSmartTurnAnalyzerV3()
 turn_analyzer = DuplexTurnNanoTurnAnalyzer(
     "neilonix88/DuplexTurn",
     revision="6a27d9c27e9a06edd3d9828b8773257bd5d91732",
@@ -77,92 +61,230 @@ turn_analyzer = DuplexTurnNanoTurnAnalyzer(
 )
 ```
 
-### 2. Instant Browser Mic Demo (Zero Server, ONNX Runtime Web WASM)
-`demo/browser.html` auto-detects `duplexturn_nano_v21_eou_int8.onnx` (`21.05 MB`, 40 ms `slot_ring`), v2.0 (80 ms `chunk_ring`), and v1.0 in `onnxruntime-web 1.21.0` WASM (against Python ORT `1.32.0` across 402 playground ticks, WASM reaches `max |Δp| = 2.51e-2` with `0` sequence mismatches):
+**Writing your own loop?** Feed it 40 ms of sound at a time and act on what it says.
 
 ```bash
-python3 -m http.server 8000
-# Open http://127.0.0.1:8000/demo/browser.html and click "Load Model" -> "Start Microphone"
-```
-
-### 3. Pure-CPU Python API (5 Lines, Zero PyTorch)
-```bash
-pip install duplexturn            # pure CPU: numpy + onnxruntime>=1.31.1,<1.33 only
-# pip install "duplexturn[hub]"   # optional: auto-download from Hugging Face ("neilonix88/DuplexTurn")
-# pip install "duplexturn[gpu]"   # optional: PyTorch + transformers for Large / Small
-# pip install "duplexturn[ultra]" # optional: PyTorch + transformers + mistral-common for Ultra (4B)
+pip install "duplexturn[hub]"
 ```
 ```python
-import numpy as np
 from duplexturn import load_nano_onnx, StreamingTurnDetector
 
 model = load_nano_onnx(
     "neilonix88/DuplexTurn",
     revision="6a27d9c27e9a06edd3d9828b8773257bd5d91732",
-    quantized=True,
     num_threads=4,
 )
-detector = StreamingTurnDetector(model)  # auto-uses default interrupt_thr (0.75 Nano), 3-tick, 320 ms warmup
-detector.reset_turn()
-assert detector.tick().action == "WAIT"
+detector = StreamingTurnDetector(model)
 
-chunk_u = np.zeros(640, dtype=np.float32)      # 40 ms @ 16 kHz mono float32
-chunk_a = np.zeros(640, dtype=np.float32)      # optional speaker loopback for echo-proof barge-in
-detector.push_audio(chunk_u, chunk_a)
-pred = detector.tick()                         # WAIT, PREFILL, COMMIT, BARGE_IN, BACKCHANNEL
-print("P(COMPLETE):", pred.p_complete, "P(TRUE_INTERRUPT):", pred.p_true_interrupt)
+# every 40 ms: 16 kHz mono float32 from the mic, and what the agent just played
+detector.push_audio(user_chunk, agent_chunk)
+prediction = detector.tick()
+print(prediction.action)  # WAIT, PREFILL, COMMIT, BARGE_IN, ...
+
+# tell it whenever your agent starts or stops talking, so it knows to listen for interruptions
+detector.set_agent_speaking(True)
+detector.set_agent_speaking(False)
 ```
 
----
+**Working with Claude, Cursor or Codex?** Paste this in and let it do the wiring:
 
-## GPU Quick Start (`Ultra` 4B / `Large v2` / `Small v2`)
+```text
+Read https://duplexturn.ai/docs/AGENTS.md, then add DuplexTurn
+turn detection and barge-in to my voice agent.
+```
 
-### DuplexTurn-Ultra (`EchoJEPA-Voxtral-4B`, 50 Hz Full-Duplex + Mono)
+<details>
+<summary><b>LiveKit</b></summary>
+
 ```python
-import numpy as np
+from duplexturn.plugins.livekit_plugin import DuplexTurnLiveKitDetector
+
+detector = DuplexTurnLiveKitDetector(
+    "neilonix88/DuplexTurn",
+    nano=True,  # or tier="small", "large" or "ultra" on a GPU
+    revision="6a27d9c27e9a06edd3d9828b8773257bd5d91732",
+)
+
+# for each 16 kHz chunk of the room's user audio
+prediction = detector.step(
+    user_chunk_16k, agent_chunk_16k,
+    agent_speaking=agent_is_talking, chat_ctx=chat_ctx,
+)
+if prediction.action == "BARGE_IN":
+    ...  # stop speaking
+```
+</details>
+
+<details>
+<summary><b>Small and Large, on a GPU</b></summary>
+
+```bash
+pip install "duplexturn[gpu]"
+```
+```python
+from duplexturn import load_model, StreamingTurnDetector
+
+model = load_model(
+    "neilonix88/DuplexTurn",
+    tier="large",  # or "small"
+    revision="6a27d9c27e9a06edd3d9828b8773257bd5d91732",
+    device="cuda",
+)
+detector = StreamingTurnDetector(model)
+
+# tell it what the agent said last
+detector.reset_turn(agent_context="Could you please confirm your full name and zip code?")
+detector.push_audio(user_chunk)  # 640 samples, 40 ms
+prediction = detector.tick()
+print(prediction.action, prediction.p_complete, prediction.p_true_interrupt)
+```
+
+For Pipecat, `DuplexTurnPipecatProcessor` runs Small, Large or Ultra as a full-duplex `FrameProcessor`.
+</details>
+
+<details>
+<summary><b>Ultra, on a GPU with 10 GB or more</b></summary>
+
+```bash
+pip install "duplexturn[ultra]"
+```
+```python
 from duplexturn import load_ultra_model, StreamingTurnDetector
 
-# Loads self-contained 745 MB adapter.safetensors on top of Apache-2.0 mistralai/Voxtral-Mini-4B-Realtime-2602:
+# a 745 MB adapter that loads on top of mistralai/Voxtral-Mini-4B-Realtime-2602
 ultra = load_ultra_model(
     "neilonix88/DuplexTurn",
     revision="6a27d9c27e9a06edd3d9828b8773257bd5d91732",
     device="cuda:0",
 )
 
-# 1. Full 50 Hz stereo full-duplex EOT + interruption + Echo-JEPA barge-in + 2.0 s VAP:
-stereo = ultra.predict_stereo(user_wav_16k, agent_wav_16k, sr=16000)
-print(stereo["eot_prob"].shape, stereo["int_prob"].shape, stereo["bargein_prob"].shape)
-
-# 2. Or plug straight into StreamingTurnDetector / Pipecat / LiveKit (auto-uses interrupt_thr=0.75, 80 ms / 1,280 samples):
+# live, 80 ms (1,280 samples) at a time
 detector = StreamingTurnDetector(ultra)
 detector.reset_turn(agent_context="Could you please confirm your full name and zip code?")
-detector.push_audio(np.zeros(1280, dtype=np.float32))
-pred = detector.tick()
+detector.push_audio(user_chunk, agent_chunk)
+prediction = detector.tick()  # use set_agent_speaking here too
+
+# or a whole two-sided recording at once
+result = ultra.predict_stereo(user_wav_16k, agent_wav_16k, sr=16000)
+print(result["eot_prob"].shape, result["int_prob"].shape, result["bargein_prob"].shape)
+```
+</details>
+
+<details>
+<summary><b>In the browser, on your own machine</b></summary>
+
+`demo/browser.html` runs Nano in WebAssembly with `onnxruntime-web`. There's no server to set up beyond this one:
+
+```bash
+python3 -m http.server 8000
 ```
 
-### DuplexTurn-Large v2 & Small v2 (`5.65 ms` Fast GPU Duplex)
-```python
-import numpy as np
-from duplexturn import load_model, StreamingTurnDetector
+Open `http://127.0.0.1:8000/demo/browser.html`, then click "Load Model" and "Start Microphone".
+</details>
 
-model = load_model(
-    "neilonix88/DuplexTurn",
-    tier="large",  # "ultra" | "large" | "small"
-    revision="6a27d9c27e9a06edd3d9828b8773257bd5d91732",
-    device="cuda",
-)
-detector = StreamingTurnDetector(model)  # auto-uses interrupt_thr=0.90 for Large/Small v2 (0.75 for Ultra/Nano)
-detector.reset_turn(agent_context="Could you please confirm your full name and zip code?")
-detector.push_audio(user_chunk=np.zeros(640, dtype=np.float32))
-pred = detector.tick()
-print(pred.action, pred.p_complete, pred.p_true_interrupt, pred.p_shift_200ms)
-```
+## Pick a model
 
-- **Pipecat (`Nano`, `Small`, `Large`, or `Ultra`):** `DuplexTurnNanoTurnAnalyzer` (drop-in `BaseSmartTurn` subclass) and `DuplexTurnPipecatProcessor` (full-duplex `FrameProcessor` with `tier="ultra"|"large"|"small"`, `revision=`, automatic `default_interrupt_thr`, native tick slicing at `40 ms / 640 samples` for Nano/Small/Large or `80 ms / 1,280 samples` for Ultra, 320 ms warm-up gate, and 3-tick confirmation).
-- **LiveKit Agents (all 4 tiers):** `DuplexTurnLiveKitDetector` (supports `tier="ultra"|"large"|"small"`, `nano=True`, `revision=`, and auto-syncs `interrupt_thr` and `tick_ms`).
-- **Companion iOS App:** [**DuplexTurn-iOS**](https://github.com/rittim/DuplexTurn-iOS) (native SwiftUI iOS 18+ full-duplex client with sample-accurate playback tagging + OpenAI-compatible 40 ms streaming voice server).
+Start with **Nano**. It runs on a CPU or in a browser. Got a GPU to spare? **Ultra** waits the least, and caught every interruption in our speakerphone test.
 
-## License & Attribution
+<table>
+  <tr>
+    <th></th>
+    <th align="center"><img src="https://raw.githubusercontent.com/rittim/DuplexTurn/main/assets/model-nano.png" width="96" alt=""><br>Nano</th>
+    <th align="center"><img src="https://raw.githubusercontent.com/rittim/DuplexTurn/main/assets/model-small.png" width="96" alt=""><br>Small</th>
+    <th align="center"><img src="https://raw.githubusercontent.com/rittim/DuplexTurn/main/assets/model-large.png" width="96" alt=""><br>Large</th>
+    <th align="center"><img src="https://raw.githubusercontent.com/rittim/DuplexTurn/main/assets/model-ultra.png" width="96" alt=""><br>Ultra</th>
+  </tr>
+  <tr><td>runs on</td><td align="center">CPU or browser</td><td align="center">GPU</td><td align="center">GPU</td><td align="center">10 GB+ GPU</td></tr>
+  <tr><td>size</td><td align="center"><b>21.0 MB</b></td><td align="center">1.78 GB</td><td align="center">4.29 GB</td><td align="center">745 MB adapter</td></tr>
+  <tr><td>time per check</td><td align="center"><b>1.30 ms</b></td><td align="center">14.58 ms</td><td align="center">16.15 ms</td><td align="center">22.46 ms</td></tr>
+  <tr><td>wait before replying</td><td align="center">760 ms</td><td align="center">643.0 ms</td><td align="center">635.4 ms</td><td align="center"><b>597.4 ms</b></td></tr>
+  <tr><td>cuts people off</td><td align="center">19.89%</td><td align="center">14.47%</td><td align="center"><b>13.69%</b></td><td align="center">14.06%</td></tr>
+  <tr><td>interruptions caught</td><td align="center">397/400</td><td align="center">396/400</td><td align="center">396/400</td><td align="center"><b>400/400</b></td></tr>
+  <tr><td>fooled by echo</td><td align="center"><b>7/400</b></td><td align="center">9/400</td><td align="center">9/400</td><td align="center">8/400</td></tr>
+</table>
 
-Released under **Apache-2.0** (`LICENSE`). See `THIRD_PARTY_NOTICES.md` for complete attributions and provenance notes (including Mistral `Voxtral-Mini-4B-Realtime-2602`, `isseninc/issen-eot` Apache-2.0, `ASLP-lab/Easy-Turn-Trainset` Apache-2.0, OpenAI Whisper MIT notices, Open Yap 1K DUA, and Smart Turn v3.1 Google Chirp 3 HD §17 notices).
-*Developed using Basis Conversations 1500, published by Basis* (`https://huggingface.co/datasets/basis-ai/basis-conversations-1500`, revision `05a19e06b5eed44d701a8860b7e2336a44f762dd`).
+<sub>A check covers 6 seconds of sound on an RTX 5090, except Nano, which checks every 40 ms on 4 CPU threads. The wait is how long it takes to reply when it may cut off no more than 5% of pauses, across 14 languages. Nano is 24.4 MB with interruptions included. Interruptions and echo are from 800 real speakerphone recordings.</sub>
+
+**Languages:** Arabic, Chinese, Dutch, English, French, German, Hindi, Indonesian, Italian, Japanese, Korean, Portuguese, Spanish and Turkish.
+
+## How it ignores the echo
+
+When an agent talks through a speaker, its own voice comes straight back into the mic. To a simple detector, that sounds like someone interrupting.
+
+DuplexTurn learns to **expect** it. It hears what the agent is playing, predicts what the echo will do to the mic, and looks for whatever doesn't fit. That's the person.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/rittim/DuplexTurn/main/assets/echo-jepa-dark.webp">
+    <img src="https://raw.githubusercontent.com/rittim/DuplexTurn/main/assets/echo-jepa-light.webp" width="820" alt="Three sound waves drawn as a sum. What I hear, minus the echo I expect, leaves what doesn't fit: you, cutting in.">
+  </picture>
+</p>
+
+<sub>A simplified picture, drawn from one of our test clips. The model does this with its own internal features, not with the raw sound.</sub>
+
+This is a **JEPA** (joint-embedding predictive architecture), an idea from Yann LeCun: learn to predict what something means, not every detail of it. People have built JEPAs for images, video and robots. Ours is called **Echo-JEPA**. It's *action-conditioned*, which means it's told what the agent is doing (the audio it's playing) and predicts what happens next (the echo).
+
+**As far as we know, these are the first open turn-taking models to use a JEPA**, and the first to use one to tell a person from a speaker's echo. We looked for earlier work in December 2026 and didn't find any. If you know of some, please [open an issue](https://github.com/rittim/DuplexTurn/issues) and we'll put it right.
+
+<details>
+<summary><b>The details, for researchers</b></summary>
+
+All four models learn in two stages.
+
+1. **Hear when someone's done.** An end-of-turn model is trained first, then frozen. Nothing learned later can change its answers (`max |Δp| = 0.0`).
+2. **Expect the echo.** A second, two-channel module takes in the user's and the agent's audio. A causal predictor looks across a 480 ms window and estimates, in latent space, what the agent's echo contributes to the mic. The gap between that estimate and what was heard feeds a three-way decision: echo or silence, a "mm-hm", or a real interruption.
+
+| | Backbone | Second stage | Rate |
+|---|---|---|---|
+| Nano | Whisper base, 4 causal and 2 bidirectional layers | Causal LeJEPA and Echo-JEPA, 3.28M parameters | 25 Hz |
+| Small, Large | Qwen3-ASR 0.6B, 1.7B | [`DuplexJEPAv2Unified`](https://github.com/rittim/DuplexTurn/blob/main/duplexturn/model.py), 105.2M parameters | 25 Hz |
+| Ultra | Voxtral Mini 4B Realtime with ISSEN-EOT v1.2 | [`EchoJEPA50HzWorldModel`](https://github.com/rittim/DuplexTurn/blob/main/duplexturn/ultra.py), 7.55M parameters | 50 Hz |
+
+- Ultra's predictor is trained with `L1 + SIGReg`. It adds a second JEPA that predicts the conversation 200 ms and 480 ms ahead, 12 causal echo features, and a gate that turns the correction down when there's no echo.
+- At 16 kHz, Ultra never uses future audio. We changed what came next in a real call and its answers stayed exactly the same (`0.0` difference).
+- A [June 2026 survey of full-duplex dialogue systems](https://arxiv.org/abs/2606.19453) lists JEPA-style prediction across two audio streams as a direction for future work.
+- Echo-JEPA isn't related to [EchoJEPA](https://arxiv.org/abs/2602.02603), a model that reads heart ultrasounds.
+
+The [model card](https://duplexturn.ai/model-card/) has the full architecture, training data and every test.
+</details>
+
+## How it compares
+
+We ran eight models on [eot-bench](https://github.com/livekit/eot-bench) v1.1, LiveKit's test on real speech, in 14 languages. The three that cut people off least are all ours. On a CPU, Nano does it 45% less often than Smart Turn v3.2.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/rittim/DuplexTurn/main/assets/cut-offs-dark.webp">
+    <img src="https://raw.githubusercontent.com/rittim/DuplexTurn/main/assets/cut-offs-light.webp" width="820" alt="How often each model cuts people off mid-sentence. DuplexTurn Large 13.69%, DuplexTurn Ultra 14.06%, DuplexTurn Small 14.47%, turn-1 14.73%, ISSEN-EOT v1.2 15.32%, VoxTurn v1 19.27%, DuplexTurn Nano 19.89%, Smart Turn v3.2 35.93%.">
+  </picture>
+</p>
+
+<sub>Mid-sentence cut-offs, shorter is better. Every model is set to reply 300 ms after you finish, on average, so none of them can win by waiting longer.</sub>
+
+- **Ultra replies sooner than ISSEN-EOT v1.2 in 13 of 14 languages**, and beats it on all five headline eot-bench measures by more than the margin of error.
+- **Nano cuts people off less than Smart Turn v3.2 in all 14 languages.** In 250 real "mm-hm" moments, it never once stopped by mistake.
+- **Echo fools Ultra 13.4 times less often than ISSEN-EOT v1.2**: 9 times in 400 to 121, in a single pass at the same setting.
+
+These are our own runs, and others do win sometimes:
+
+- **Smart Turn v3.2** is smaller (8.3 MB to 21.0 MB) and covers 23 languages to our 14.
+- **ISSEN-EOT v1.2** is level with Ultra on TurnBench v2, edges it on two other accuracy tests, and waits less in one English set (499.8 ms to 559.8 ms).
+- **turn-1** cuts people off least in Korean (8.64% to Ultra's 10.47%).
+- **LiveKit v1.1** reports fewer cut-offs in English (13.4% to Ultra's 16.13%) and a shorter average wait, but it's proprietary.
+
+Every number, with confidence intervals and disclosures, is in the [model card](https://duplexturn.ai/model-card/).
+
+## Before you ship
+
+- **Send 16 kHz mono.** To catch interruptions, also send the audio your agent is playing, lined up with the mic to within -20 to +80 ms.
+- **Say when the agent starts and stops talking**, with `set_agent_speaking`. Without it, you'll never get a `BARGE_IN`. The first 320 ms is a warm-up, and it waits for 3 checks in a row before it says `BARGE_IN`: 120 ms, or 240 ms on Ultra.
+- **Pin the revision**, as in the examples above, so your weights never change under you.
+- **Test on your real hardware.** We haven't tested devices that cancel echo themselves. Our speakerphone recordings weren't used in training, but they come from a collection that was (AEC-Challenge), and some share a far-end voice prompt with it.
+
+The [barge-in guide](https://duplexturn.ai/barge-in/) walks through all of this. On an iPhone, start from [DuplexTurn-iOS](https://github.com/rittim/DuplexTurn-iOS), an open-source SwiftUI app with a reference server.
+
+## License and thanks
+
+The code and all four models are [Apache-2.0](https://github.com/rittim/DuplexTurn/blob/main/LICENSE), so you can use them commercially. No non-commercial models or datasets went into training them, teaching them or choosing between them. Two training sets come with their own terms, Open Yap 1K and some synthetic voices in Smart Turn v3.1, so [read the notices](https://duplexturn.ai/notices/) first.
+
+DuplexTurn builds on work by Mistral, ISSEN, Qwen, OpenAI, p99lab and many others. *Developed using [Basis Conversations 1500](https://huggingface.co/datasets/basis-ai/basis-conversations-1500), published by Basis* (revision `05a19e06b5eed44d701a8860b7e2336a44f762dd`).
